@@ -13,6 +13,7 @@ const MAX_EXCERPT_LINES = 5;
 const MAX_INLINE_PREVIEWS = 2;
 const MAX_INLINE_EXCERPT_LENGTH = 120;
 const REVIEW_STATUSES: Record<string, string | undefined> = {
+  approved: "✅ Approved",
   changes_requested: "⚠️ Changes requested",
   commented: "💬 Review comments",
   dismissed: "Review dismissed",
@@ -93,7 +94,6 @@ function render(
   status: string,
   richText: boolean,
   options: {
-    by?: string;
     body?: string | null;
     location?: string;
     previews?: string[];
@@ -102,16 +102,12 @@ function render(
   } = {},
 ): string {
   const number = link({ label: `#${pr.number}`, url: pr.html_url });
-  const byline = options.by ? ` ${options.by}` : "";
-  const footer = [...(options.context ?? []), options.target && link(options.target)].filter(Boolean).join(" · ");
-  return [
-    `*${escapeMarkdown(status)}*${byline} ${number}`,
-    formatTitle(pr.title, richText),
-    options.location,
-    excerpt(options.body, richText),
-    ...(options.previews ?? []),
-    footer,
-  ].filter(Boolean).join("\n");
+  const header = `*${escapeMarkdown(status)}* · ${number}\n${formatTitle(pr.title, richText)}`;
+  const details = [options.location, excerpt(options.body, richText), ...(options.previews ?? [])]
+    .filter(Boolean).join("\n");
+  const footer = [...(options.context ?? []), options.target && link(options.target)]
+    .filter(Boolean).join(" · ");
+  return [header, details, footer].filter(Boolean).join(details ? "\n\n" : "\n");
 }
 
 export function formatPullRequestMessage(
@@ -177,15 +173,13 @@ export function formatPullRequestReviewMessage(
       }
 
       const state = review.state.toLowerCase();
-      const approved = state === "approved";
-      const status = approved ? "✅ Approved by" : REVIEW_STATUSES[state] ?? "Review submitted";
-      const context = approved ? [] : [authorLink];
+      const status = REVIEW_STATUSES[state] ?? "Review submitted";
+      const context = [authorLink];
       if (comments?.length) {
         const count = comments.length;
         context.push(`${count} inline ${count === 1 ? "comment" : "comments"}`);
       }
       return render(pr, status, richText, {
-        by: approved ? authorLink : undefined,
         body: review.body,
         previews: comments ? inlinePreviews(comments, richText) : [],
         context,

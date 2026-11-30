@@ -45909,6 +45909,7 @@ const MAX_EXCERPT_LINES = 5;
 const MAX_INLINE_PREVIEWS = 2;
 const MAX_INLINE_EXCERPT_LENGTH = 120;
 const REVIEW_STATUSES = {
+    approved: "✅ Approved",
     changes_requested: "⚠️ Changes requested",
     commented: "💬 Review comments",
     dismissed: "Review dismissed",
@@ -45977,16 +45978,12 @@ function inlinePreviews(comments, richText) {
 function render(pr, status, richText, options = {}) {
     var _a, _b;
     const number = link({ label: `#${pr.number}`, url: pr.html_url });
-    const byline = options.by ? ` ${options.by}` : "";
-    const footer = [...((_a = options.context) !== null && _a !== void 0 ? _a : []), options.target && link(options.target)].filter(Boolean).join(" · ");
-    return [
-        `*${(0, review_1.escapeMarkdown)(status)}*${byline} ${number}`,
-        formatTitle(pr.title, richText),
-        options.location,
-        excerpt(options.body, richText),
-        ...((_b = options.previews) !== null && _b !== void 0 ? _b : []),
-        footer,
-    ].filter(Boolean).join("\n");
+    const header = `*${(0, review_1.escapeMarkdown)(status)}* · ${number}\n${formatTitle(pr.title, richText)}`;
+    const details = [options.location, excerpt(options.body, richText), ...((_a = options.previews) !== null && _a !== void 0 ? _a : [])]
+        .filter(Boolean).join("\n");
+    const footer = [...((_b = options.context) !== null && _b !== void 0 ? _b : []), options.target && link(options.target)]
+        .filter(Boolean).join(" · ");
+    return [header, details, footer].filter(Boolean).join(details ? "\n\n" : "\n");
 }
 function formatPullRequestMessage(payload, richText = true, names = {}) {
     var _a;
@@ -46036,15 +46033,13 @@ function formatPullRequestReviewMessage(payload, comments, richText = true, name
                 });
             }
             const state = review.state.toLowerCase();
-            const approved = state === "approved";
-            const status = approved ? "✅ Approved by" : (_b = REVIEW_STATUSES[state]) !== null && _b !== void 0 ? _b : "Review submitted";
-            const context = approved ? [] : [authorLink];
+            const status = (_b = REVIEW_STATUSES[state]) !== null && _b !== void 0 ? _b : "Review submitted";
+            const context = [authorLink];
             if (comments === null || comments === void 0 ? void 0 : comments.length) {
                 const count = comments.length;
                 context.push(`${count} inline ${count === 1 ? "comment" : "comments"}`);
             }
             return render(pr, status, richText, {
-                by: approved ? authorLink : undefined,
                 body: review.body,
                 previews: comments ? inlinePreviews(comments, richText) : [],
                 context,
