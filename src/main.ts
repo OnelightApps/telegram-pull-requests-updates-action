@@ -4,6 +4,7 @@ import sendMessage, { isMarkdownParseError } from "./send_message";
 import type { PullRequestEvent, PullRequestReviewEvent, PullRequestReviewCommentEvent } from "@octokit/webhooks-types";
 import axios from "axios";
 import type { ReviewComment } from "./review";
+import type { UserNames } from "./message";
 import {
   formatPullRequestMessage,
   formatPullRequestReviewCommentMessage,
@@ -38,14 +39,15 @@ async function run(): Promise<void> {
       eventName == "pull_request_review" && payload.action == "submitted"
         ? await reviewComments(token, (payload as PullRequestReviewEvent).review.id)
         : undefined;
-    const message = buildEventMessage(comments);
+    const names = readUserNames(core.getInput("user-names"));
+    const message = buildEventMessage(comments, names);
 
     try {
       await sendMessage(chatId, topicId, message, uri);
     } catch (error) {
       if (!isMarkdownParseError(error)) throw error;
       core.debug("Telegram rejected Markdown entities. Retrying with escaped text.");
-      await sendMessage(chatId, topicId, buildEventMessage(comments, false), uri);
+      await sendMessage(chatId, topicId, buildEventMessage(comments, names, false), uri);
     }
 
     core.debug(`Message sent!`);
@@ -95,17 +97,33 @@ const reviewComments = async (
   }
 };
 
+function readUserNames(input: string): UserNames {
+  if (!input) return {};
+  try {
+    const names: unknown = JSON.parse(input);
+    if (names && typeof names === "object" && !Array.isArray(names)) return names as UserNames;
+  } catch {
+    // An invalid mapping should still allow delivery with names from the event.
+  }
+  core.warning("Invalid user-names mapping. Using names from the GitHub event.");
+  return {};
+}
+
 // Rebuilt on fallback, so keep it free of side effects.
-const buildEventMessage = (comments: ReviewComment[] | undefined | null, richText = true): string => {
+const buildEventMessage = (
+  comments: ReviewComment[] | undefined | null,
+  names: UserNames,
+  richText = true,
+): string => {
   if (github.context.eventName == "pull_request") {
     const payload = github.context.payload as PullRequestEvent;
-    return formatPullRequestMessage(payload, richText);
+    return formatPullRequestMessage(payload, richText, names);
   } else if (github.context.eventName == "pull_request_review") {
     const payload = github.context.payload as PullRequestReviewEvent;
-    return formatPullRequestReviewMessage(payload, comments, richText);
+    return formatPullRequestReviewMessage(payload, comments, richText, names);
   } else if (github.context.eventName == "pull_request_review_comment") {
     const payload = github.context.payload as PullRequestReviewCommentEvent
-    return formatPullRequestReviewCommentMessage(payload, richText);
+    return formatPullRequestReviewCommentMessage(payload, richText, names);
   } else {
     throw new Error(
       "This action only works on pull_request & pull_request_review & pull_request_review_comment events"

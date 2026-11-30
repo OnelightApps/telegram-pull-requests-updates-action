@@ -20,7 +20,11 @@ const pull_request = {
   diff_url: url + ".diff",
   requested_reviewers: [{ login: "someone-else" }],
 };
-const sender = { login: "alice" };
+const sender = { id: 12, login: "alice", html_url: "https://github.com/alice" };
+const aliceLink = `[alice](${sender.html_url})`;
+const prNumber = `[\\#752](${url})`;
+const reviewer = { login: "bob", html_url: "https://github.example.test/bob" };
+const bobLink = `[bob](${reviewer.html_url})`;
 const pullRequestEvent = (action, updates) => ({
   action,
   sender,
@@ -39,40 +43,40 @@ const comment = (id, overrides) => ({
 
 test("merged and unmerged closures have distinct compact outcomes", () => {
   assert.equal(formatPullRequestMessage(pullRequestEvent("closed", { merged: true })), [
-    "*🔀 Merged* \\#752", title, `alice · [Open PR](${url})`,
+    `*🔀 Merged* ${prNumber}`, title, aliceLink,
   ].join("\n"));
   assert.equal(formatPullRequestMessage(pullRequestEvent("closed")), [
-    "*Closed without merge* \\#752", title, `alice · [Open PR](${url})`,
+    `*Closed without merge* ${prNumber}`, title, aliceLink,
   ].join("\n"));
 });
 
 test("approval identifies the reviewer and omits empty fields", () => {
   assert.equal(formatPullRequestReviewMessage(reviewEvent("APPROVED"), []), [
-    "*✅ Approved by alice* \\#752", title, `[Open review](${url}#pullrequestreview-10)`,
+    `*✅ Approved by* ${aliceLink} ${prNumber}`, title, `[Open review](${url}#pullrequestreview-10)`,
   ].join("\n"));
 });
 
 test("approval uses the recorded review author", () => {
   const event = reviewEvent("approved");
-  event.review.user = { login: "bob" };
-  assert.match(formatPullRequestReviewMessage(event, []), /^\*✅ Approved by bob\*/);
+  event.review.user = reviewer;
+  assert.ok(formatPullRequestReviewMessage(event, []).startsWith(`*✅ Approved by* ${bobLink} ${prNumber}\n`));
 });
 
 test("a changes request shows context, two inline previews and a direct review link", () => {
   const body = "Please fix the dispatch order.\n\nAdd a regression test for the timing.";
   const comments = Array.from({ length: 26 }, (_, i) => comment(i + 1));
   assert.equal(formatPullRequestReviewMessage(reviewEvent("changes_requested", body), comments), [
-    "*⚠️ Changes requested* \\#752", title,
+    `*⚠️ Changes requested* ${prNumber}`, title,
     "Please fix the dispatch order\\.\nAdd a regression test for the timing\\.",
     `• [Tests/HdrTest\\.kt](${url}#discussion_r1) · Finding 1`,
     `• [Tests/HdrTest\\.kt](${url}#discussion_r2) · Finding 2`,
-    `alice · 26 inline comments · [Open review](${url}#pullrequestreview-10)`,
+    `${aliceLink} · 26 inline comments · [Open review](${url}#pullrequestreview-10)`,
   ].join("\n"));
 });
 
 test("a missing comment list keeps the review outcome and link", () => {
   const expected = [
-    "*⚠️ Changes requested* \\#752", title, `alice · [Open review](${url}#pullrequestreview-10)`,
+    `*⚠️ Changes requested* ${prNumber}`, title, `${aliceLink} · [Open review](${url}#pullrequestreview-10)`,
   ].join("\n");
   for (const comments of [undefined, null]) {
     assert.equal(formatPullRequestReviewMessage(reviewEvent("changes_requested"), comments), expected);
@@ -81,18 +85,44 @@ test("a missing comment list keeps the review outcome and link", () => {
 
 test("a review request names the receiver from the event", () => {
   const event = pullRequestEvent("review_requested");
-  const forUser = formatPullRequestMessage({ ...event, requested_reviewer: { login: "bob" } });
+  const forUser = formatPullRequestMessage({ ...event, requested_reviewer: reviewer });
   const forTeam = formatPullRequestMessage({
     ...event,
     requested_reviewer: null,
     requested_team: { slug: "mobile-team" },
   });
   assert.equal(forUser, [
-    "*👀 Review requested* \\#752", title, `alice → bob · [Open PR](${url})`,
+    `*👀 Review requested* ${prNumber}`, title, `${aliceLink} → ${bobLink}`,
   ].join("\n"));
   assert.equal(forTeam, [
-    "*👀 Review requested* \\#752", title, `alice → mobile\\-team · [Open PR](${url})`,
+    `*👀 Review requested* ${prNumber}`, title, `${aliceLink} → mobile\\-team`,
   ].join("\n"));
+});
+
+test("display names are clickable and the configured name takes priority by user ID", () => {
+  const event = {
+    ...pullRequestEvent("opened"),
+    sender: { ...sender, name: "Alice [GitHub]" },
+  };
+  const fromWebhook = formatPullRequestMessage(event);
+  assert.ok(fromWebhook.endsWith(`[Alice \\[GitHub\\]](${sender.html_url})`));
+  const fromConfig = formatPullRequestMessage(event, true, { "12": "Alice Example" });
+  assert.ok(fromConfig.endsWith(`[Alice Example](${sender.html_url})`));
+  assert.ok(formatPullRequestMessage(event, true, { "12": false }).endsWith(`[Alice \\[GitHub\\]](${sender.html_url})`));
+});
+
+test("a review request preserves the person's or team's display name", () => {
+  const event = pullRequestEvent("review_requested");
+  const person = formatPullRequestMessage({
+    ...event,
+    requested_reviewer: { ...reviewer, name: "Bob Example" },
+  });
+  const team = formatPullRequestMessage({
+    ...event,
+    requested_team: { slug: "mobile-team", name: "Mobile Team" },
+  });
+  assert.ok(person.endsWith(`${aliceLink} → [Bob Example](${reviewer.html_url})`));
+  assert.ok(team.endsWith(`${aliceLink} → Mobile Team`));
 });
 
 test("a long PR description keeps one short prose excerpt and the PR link", () => {
@@ -108,7 +138,7 @@ test("a long PR description keeps one short prose excerpt and the PR link", () =
     "More implementation details.",
   ].join("\n");
   assert.equal(formatPullRequestMessage(pullRequestEvent("opened", { body })), [
-    "*🚀 Opened* \\#752", title, "A".repeat(440) + "…", `alice · [Open PR](${url})`,
+    `*🚀 Opened* ${prNumber}`, title, "A".repeat(440) + "…", aliceLink,
   ].join("\n"));
 });
 
@@ -117,11 +147,11 @@ test("direct subscriptions for ready, sync, review edits and dismissals still re
   const sync = formatPullRequestMessage(pullRequestEvent("synchronize"));
   const edited = formatPullRequestReviewMessage(reviewEvent("approved", "Updated", "edited"));
   const dismissed = formatPullRequestReviewMessage(reviewEvent("dismissed", null, "dismissed"));
-  assert.match(ready, /^\*👀 Ready for review\* \\#752/);
+  assert.ok(ready.startsWith(`*👀 Ready for review* ${prNumber}\n`));
   assert.ok(sync.endsWith(`[View diff](${url}.diff)`));
-  assert.match(edited, /^\*✏️ Review edited\* \\#752/);
-  assert.ok(edited.includes("alice · Approved · [Open review]"));
-  assert.match(dismissed, /^\*Review dismissed\* \\#752/);
+  assert.ok(edited.startsWith(`*✏️ Review edited* ${prNumber}\n`));
+  assert.ok(edited.includes(`${aliceLink} · Approved · [Open review]`));
+  assert.ok(dismissed.startsWith(`*Review dismissed* ${prNumber}\n`));
   assert.ok(dismissed.endsWith(`[Open review](${url}#pullrequestreview-10)`));
 });
 
@@ -131,11 +161,11 @@ test("single comments and thread replies link directly to the comment", () => {
     [comment(2, { in_reply_to_id: 1 }), "Reply"],
   ]) {
     assert.equal(formatPullRequestReviewMessage(reviewEvent("commented"), [item]), [
-      `*💬 ${heading}* \\#752`,
+      `*💬 ${heading}* ${prNumber}`,
       title,
       "`Tests/HdrTest.kt`",
       item.body,
-      `alice · [Open comment](${item.html_url})`,
+      `${aliceLink} · [Open comment](${item.html_url})`,
     ].join("\n"));
   }
 });
@@ -152,11 +182,11 @@ test("standalone comment events keep their headings and valid destinations", () 
   const created = formatPullRequestReviewCommentMessage({ ...pullRequestEvent("created"), comment: item });
   const edited = formatPullRequestReviewCommentMessage({ ...pullRequestEvent("edited"), comment: item });
   const deleted = formatPullRequestReviewCommentMessage({ ...pullRequestEvent("deleted"), comment: item });
-  assert.match(created, /^\*💬 New comment\* \\#752/);
-  assert.match(edited, /^\*✏️ Comment edited\* \\#752/);
+  assert.ok(created.startsWith(`*💬 New comment* ${prNumber}\n`));
+  assert.ok(edited.startsWith(`*✏️ Comment edited* ${prNumber}\n`));
   assert.ok(edited.endsWith(`[Open comment](${item.html_url})`));
   assert.equal(deleted, [
-    "*Comment deleted* \\#752", title, `alice · [Open PR](${url})`,
+    `*Comment deleted* ${prNumber}`, title, aliceLink,
   ].join("\n"));
 });
 
@@ -167,10 +197,10 @@ test("escaped fallback keeps the primary link and safely formats special charact
     html_url: url + "#example(foo)",
   });
   assert.equal(formatPullRequestMessage(event, false), [
-    "*🚀 Opened* \\#752",
+    `*🚀 Opened* [\\#752](${url}#example(foo\\))`,
     "Fix \\`A\\_B\\` \\[alpha\\]",
     "Use \\*\\*fallback\\*\\* if needed\\.",
-    `alice · [Open PR](${url}#example(foo\\))`,
+    aliceLink,
   ].join("\n"));
 });
 

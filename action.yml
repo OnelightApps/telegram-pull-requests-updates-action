@@ -11,6 +11,9 @@ inputs:
   bot_token:
     required: true
     description: 'Telegram bot token'
+  user-names:
+    required: false
+    description: 'JSON object of {"<GitHub user ID>": "<display name>"}, typically vars.CI_USER_NAMES'
   github_token:
     required: false
     default: ${{ github.token }}
