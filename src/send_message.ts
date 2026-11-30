@@ -42,7 +42,8 @@ const sendMessage = async (
           chat_id: chatId,
           message_thread_id: topicId,
           text: message,
-          parse_mode: "Markdownv2",
+          parse_mode: "MarkdownV2",
+          link_preview_options: { is_disabled: true },
         },
         // A stalled connection would otherwise hang until the job's timeout.
         { timeout: 15000 },
