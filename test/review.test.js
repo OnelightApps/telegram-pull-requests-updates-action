@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const { singleComment, escapeMarkdown, clip } = require("../lib/review");
-const { retryDelay } = require("../lib/send_message");
+const { isMarkdownParseError, retryDelay } = require("../lib/send_message");
 
 const comment = (n, extra = {}) => ({ body: `**Finding** ${n}.\nDetails`, path: "Sources/A.swift", html_url: `https://x/c${n}`, ...extra });
 
@@ -28,11 +28,17 @@ const axiosError = (status, data) => ({ isAxiosError: true, response: status && 
 
 test("429 waits as Telegram asks, other client errors are final", () => {
   assert.strictEqual(retryDelay(axiosError(429, { parameters: { retry_after: 5 } }), 1), 6);
-  assert.strictEqual(retryDelay(axiosError(429, { parameters: { retry_after: 500 } }), 1), 60);
+  assert.strictEqual(retryDelay(axiosError(429, { parameters: { retry_after: 500 } }), 1), 501);
   assert.strictEqual(retryDelay(axiosError(429, {}), 4), 6);
   assert.strictEqual(retryDelay(axiosError(429, {}), 5), undefined);
   assert.strictEqual(retryDelay(axiosError(400, {}), 1), undefined);
   assert.strictEqual(retryDelay(axiosError(502, {}), 2), 6);
   assert.strictEqual(retryDelay(axiosError(undefined), 1), 3);
   assert.strictEqual(retryDelay(new Error("x"), 1), undefined);
+});
+
+test("escaped fallback is for explicit Markdown parse errors", () => {
+  assert.equal(isMarkdownParseError(axiosError(400, { description: "Bad Request: can't parse entities" })), true);
+  assert.equal(isMarkdownParseError(axiosError(400, { description: "Bad Request: message thread not found" })), false);
+  assert.equal(isMarkdownParseError(axiosError(403, { description: "can't parse entities" })), false);
 });

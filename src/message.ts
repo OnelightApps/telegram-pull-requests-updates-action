@@ -107,10 +107,9 @@ export function formatPullRequestReviewMessage(
 ): string {
   const { action, pull_request: pr, sender, review } = payload;
   const target = { label: "Open review", url: review.html_url };
-  const author = sender.login;
-
   switch (action) {
     case "submitted": {
+      const author = review.user?.login ?? sender.login;
       const single = comments && singleComment(review, comments);
       if (single) {
         return render(
@@ -133,9 +132,15 @@ export function formatPullRequestReviewMessage(
       return render(pr, status, target, richText, { body: review.body, context });
     }
     case "dismissed":
-      return render(pr, "Review dismissed", target, richText, { context: [author] });
-    case "edited":
-      return render(pr, "✏️ Review edited", target, richText, { body: review.body, context: [author] });
+      return render(pr, "Review dismissed", target, richText, { context: [sender.login] });
+    case "edited": {
+      const state = review.state.toLowerCase().replace(/_/g, " ");
+      const label = state.charAt(0).toUpperCase() + state.slice(1);
+      return render(pr, "✏️ Review edited", target, richText, {
+        body: review.body,
+        context: [sender.login, label],
+      });
+    }
     default:
       throw new Error(`Unsupported action: ${action}`);
   }

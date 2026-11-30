@@ -1,6 +1,6 @@
 import * as core from "@actions/core";
 import * as github from "@actions/github";
-import sendMessage from "./send_message";
+import sendMessage, { isMarkdownParseError } from "./send_message";
 import type { PullRequestEvent, PullRequestReviewEvent, PullRequestReviewCommentEvent } from "@octokit/webhooks-types";
 import axios from "axios";
 import type { ReviewComment } from "./review";
@@ -43,18 +43,20 @@ async function run(): Promise<void> {
     try {
       await sendMessage(chatId, topicId, message, uri);
     } catch (error) {
-      // Telegram rejects broken entities with 400, so resend with plain escaped text.
-      if (!axios.isAxiosError(error) || error.response?.status !== 400) throw error;
-      console.debug("Rich text rejected, resending escaped: ", error.response?.data);
+      if (!isMarkdownParseError(error)) throw error;
+      core.debug("Telegram rejected Markdown entities. Retrying with escaped text.");
       await sendMessage(chatId, topicId, buildEventMessage(comments, false), uri);
     }
 
     core.debug(`Message sent!`);
     core.setOutput("Finshed time", new Date().toTimeString());
   } catch (error) {
-    console.debug(`Error: `, error);
-
-    if (error instanceof Error) core.setFailed(error.message);
+    // Axios errors include the request URL and body. Report the outcome without those fields.
+    if (axios.isAxiosError(error)) {
+      core.setFailed(`Telegram send failed (${error.response?.status ?? "no response"})`);
+    } else {
+      core.setFailed(error instanceof Error ? error.message : "PR notification failed");
+    }
   }
 }
 
@@ -81,11 +83,11 @@ const reviewComments = async (
     } catch (error) {
       const status = (error as { status?: number }).status;
       if (status === 401 || status === 403 || status === 404) {
-        core.warning(`No access to the comments of review ${reviewId}, each is sent on its own: ${error}`);
+        core.warning(`No access to the comments of review ${reviewId}, each is sent on its own (HTTP ${status})`);
         return undefined;
       }
       if (attempt >= 3) {
-        core.warning(`Could not read the comments of review ${reviewId}: ${error}`);
+        core.warning(`Could not read the comments of review ${reviewId} (${status ?? "no response"})`);
         return null;
       }
       await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));

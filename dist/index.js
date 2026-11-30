@@ -45769,7 +45769,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 const core = __importStar(__nccwpck_require__(7484));
 const github = __importStar(__nccwpck_require__(3228));
-const send_message_1 = __importDefault(__nccwpck_require__(717));
+const send_message_1 = __importStar(__nccwpck_require__(717));
 const axios_1 = __importDefault(__nccwpck_require__(7269));
 const message_1 = __nccwpck_require__(9568);
 async function run() {
@@ -45801,19 +45801,22 @@ async function run() {
             await (0, send_message_1.default)(chatId, topicId, message, uri);
         }
         catch (error) {
-            // Telegram rejects broken entities with 400, so resend with plain escaped text.
-            if (!axios_1.default.isAxiosError(error) || ((_a = error.response) === null || _a === void 0 ? void 0 : _a.status) !== 400)
+            if (!(0, send_message_1.isMarkdownParseError)(error))
                 throw error;
-            console.debug("Rich text rejected, resending escaped: ", (_b = error.response) === null || _b === void 0 ? void 0 : _b.data);
+            core.debug("Telegram rejected Markdown entities. Retrying with escaped text.");
             await (0, send_message_1.default)(chatId, topicId, buildEventMessage(comments, false), uri);
         }
         core.debug(`Message sent!`);
         core.setOutput("Finshed time", new Date().toTimeString());
     }
     catch (error) {
-        console.debug(`Error: `, error);
-        if (error instanceof Error)
-            core.setFailed(error.message);
+        // Axios errors include the request URL and body. Report the outcome without those fields.
+        if (axios_1.default.isAxiosError(error)) {
+            core.setFailed(`Telegram send failed (${(_b = (_a = error.response) === null || _a === void 0 ? void 0 : _a.status) !== null && _b !== void 0 ? _b : "no response"})`);
+        }
+        else {
+            core.setFailed(error instanceof Error ? error.message : "PR notification failed");
+        }
     }
 }
 // The review's inline comments; undefined when the token has no access (each comment then
@@ -45837,11 +45840,11 @@ const reviewComments = async (token, reviewId, perPage = 100) => {
         catch (error) {
             const status = error.status;
             if (status === 401 || status === 403 || status === 404) {
-                core.warning(`No access to the comments of review ${reviewId}, each is sent on its own: ${error}`);
+                core.warning(`No access to the comments of review ${reviewId}, each is sent on its own (HTTP ${status})`);
                 return undefined;
             }
             if (attempt >= 3) {
-                core.warning(`Could not read the comments of review ${reviewId}: ${error}`);
+                core.warning(`Could not read the comments of review ${reviewId} (${status !== null && status !== void 0 ? status : "no response"})`);
                 return null;
             }
             await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
@@ -45966,19 +45969,19 @@ function formatPullRequestMessage(payload, richText = true) {
     }
 }
 function formatPullRequestReviewMessage(payload, comments, richText = true) {
-    var _a;
+    var _a, _b, _c;
     const { action, pull_request: pr, sender, review } = payload;
     const target = { label: "Open review", url: review.html_url };
-    const author = sender.login;
     switch (action) {
         case "submitted": {
+            const author = (_b = (_a = review.user) === null || _a === void 0 ? void 0 : _a.login) !== null && _b !== void 0 ? _b : sender.login;
             const single = comments && (0, review_1.singleComment)(review, comments);
             if (single) {
                 return render(pr, single.in_reply_to_id ? "💬 Reply" : "💬 New comment", { label: "Open comment", url: single.html_url }, richText, { body: single.body, location: (0, review_1.formatLocation)(single), context: [author] });
             }
             const state = review.state.toLowerCase();
             const approved = state === "approved";
-            const status = approved ? `✅ Approved by ${author}` : (_a = REVIEW_STATUSES[state]) !== null && _a !== void 0 ? _a : "Review submitted";
+            const status = approved ? `✅ Approved by ${author}` : (_c = REVIEW_STATUSES[state]) !== null && _c !== void 0 ? _c : "Review submitted";
             const context = approved ? [] : [author];
             if (comments === null || comments === void 0 ? void 0 : comments.length) {
                 const count = comments.length;
@@ -45987,9 +45990,15 @@ function formatPullRequestReviewMessage(payload, comments, richText = true) {
             return render(pr, status, target, richText, { body: review.body, context });
         }
         case "dismissed":
-            return render(pr, "Review dismissed", target, richText, { context: [author] });
-        case "edited":
-            return render(pr, "✏️ Review edited", target, richText, { body: review.body, context: [author] });
+            return render(pr, "Review dismissed", target, richText, { context: [sender.login] });
+        case "edited": {
+            const state = review.state.toLowerCase().replace(/_/g, " ");
+            const label = state.charAt(0).toUpperCase() + state.slice(1);
+            return render(pr, "✏️ Review edited", target, richText, {
+                body: review.body,
+                context: [sender.login, label],
+            });
+        }
         default:
             throw new Error(`Unsupported action: ${action}`);
     }
@@ -46063,9 +46072,9 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.retryDelay = void 0;
+exports.isMarkdownParseError = isMarkdownParseError;
 const axios_1 = __importDefault(__nccwpck_require__(7269));
 const MAX_ATTEMPTS = 5;
-const MAX_WAIT_SECONDS = 60;
 // The calling job has 5 minutes; past this budget a send fails instead of being killed.
 const MAX_TOTAL_WAIT_SECONDS = 120;
 /**
@@ -46080,25 +46089,26 @@ const retryDelay = (error, attempt) => {
     const status = (_a = error.response) === null || _a === void 0 ? void 0 : _a.status;
     if (status === 429) {
         const after = Number((_d = (_c = (_b = error.response) === null || _b === void 0 ? void 0 : _b.data) === null || _c === void 0 ? void 0 : _c.parameters) === null || _d === void 0 ? void 0 : _d.retry_after);
-        return Math.min((Number.isFinite(after) && after > 0 ? after : 5) + 1, MAX_WAIT_SECONDS);
+        return (Number.isFinite(after) && after > 0 ? after : 5) + 1;
     }
     if (status === undefined || status >= 500)
         return 3 * attempt;
     return undefined;
 };
 exports.retryDelay = retryDelay;
-/**
- * Send a Telegram message on pull request event.
- * @param chatId id of targeted chat gorup or channel.
- * @param message the message to be sent.
- * @param uri telegram api to send request to.
- */
+function isMarkdownParseError(error) {
+    var _a, _b;
+    if (!axios_1.default.isAxiosError(error) || ((_a = error.response) === null || _a === void 0 ? void 0 : _a.status) !== 400)
+        return false;
+    const description = (_b = error.response.data) === null || _b === void 0 ? void 0 : _b.description;
+    return typeof description === "string" && /can't parse entities/i.test(description);
+}
 const sendMessage = async (chatId, topicId, message, uri) => {
-    var _a;
+    var _a, _b;
     let waited = 0;
     for (let attempt = 1;; attempt++) {
         try {
-            return await axios_1.default.post(uri, {
+            const response = await axios_1.default.post(uri, {
                 chat_id: chatId,
                 message_thread_id: topicId,
                 text: message,
@@ -46107,13 +46117,16 @@ const sendMessage = async (chatId, topicId, message, uri) => {
             }, 
             // A stalled connection would otherwise hang until the job's timeout.
             { timeout: 15000 });
+            if (((_a = response.data) === null || _a === void 0 ? void 0 : _a.ok) !== true)
+                throw new Error("Telegram did not confirm message delivery");
+            return;
         }
         catch (error) {
             const wait = (0, exports.retryDelay)(error, attempt);
             if (wait === undefined || waited + wait > MAX_TOTAL_WAIT_SECONDS)
                 throw error;
             waited += wait;
-            const status = axios_1.default.isAxiosError(error) ? (_a = error.response) === null || _a === void 0 ? void 0 : _a.status : undefined;
+            const status = axios_1.default.isAxiosError(error) ? (_b = error.response) === null || _b === void 0 ? void 0 : _b.status : undefined;
             console.log(`Telegram send failed (${status !== null && status !== void 0 ? status : "network"}), retrying in ${wait}s`);
             await new Promise((resolve) => setTimeout(resolve, wait * 1000));
         }

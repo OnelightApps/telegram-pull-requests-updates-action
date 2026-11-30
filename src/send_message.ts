@@ -1,7 +1,6 @@
 import axios from "axios";
 
 const MAX_ATTEMPTS = 5;
-const MAX_WAIT_SECONDS = 60;
 // The calling job has 5 minutes; past this budget a send fails instead of being killed.
 const MAX_TOTAL_WAIT_SECONDS = 120;
 
@@ -15,18 +14,18 @@ export const retryDelay = (error: unknown, attempt: number): number | undefined 
   const status = error.response?.status;
   if (status === 429) {
     const after = Number(error.response?.data?.parameters?.retry_after);
-    return Math.min((Number.isFinite(after) && after > 0 ? after : 5) + 1, MAX_WAIT_SECONDS);
+    return (Number.isFinite(after) && after > 0 ? after : 5) + 1;
   }
   if (status === undefined || status >= 500) return 3 * attempt;
   return undefined;
 };
 
-/**
- * Send a Telegram message on pull request event.
- * @param chatId id of targeted chat gorup or channel.
- * @param message the message to be sent.
- * @param uri telegram api to send request to.
- */
+export function isMarkdownParseError(error: unknown): boolean {
+  if (!axios.isAxiosError(error) || error.response?.status !== 400) return false;
+  const description = error.response.data?.description;
+  return typeof description === "string" && /can't parse entities/i.test(description);
+}
+
 const sendMessage = async (
   chatId: string,
   topicId: string,
@@ -36,7 +35,7 @@ const sendMessage = async (
   let waited = 0;
   for (let attempt = 1; ; attempt++) {
     try {
-      return await axios.post(
+      const response = await axios.post<{ ok?: boolean }>(
         uri,
         {
           chat_id: chatId,
@@ -48,6 +47,8 @@ const sendMessage = async (
         // A stalled connection would otherwise hang until the job's timeout.
         { timeout: 15000 },
       );
+      if (response.data?.ok !== true) throw new Error("Telegram did not confirm message delivery");
+      return;
     } catch (error) {
       const wait = retryDelay(error, attempt);
       if (wait === undefined || waited + wait > MAX_TOTAL_WAIT_SECONDS) throw error;

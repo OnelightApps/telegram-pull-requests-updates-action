@@ -52,6 +52,12 @@ test("approval identifies the reviewer and omits empty fields", () => {
   ].join("\n"));
 });
 
+test("approval uses the recorded review author", () => {
+  const event = reviewEvent("approved");
+  event.review.user = { login: "bob" };
+  assert.match(formatPullRequestReviewMessage(event, []), /^\*✅ Approved by bob\*/);
+});
+
 test("a changes request shows one count, a short excerpt and a direct review link", () => {
   const body = "Please fix the dispatch order.\n\nUnrelated long explanation.";
   const comments = Array.from({ length: 26 }, (_, i) => comment(i));
@@ -111,6 +117,7 @@ test("direct subscriptions for ready, sync, review edits and dismissals still re
   assert.match(ready, /^\*👀 Ready for review\* \\#752/);
   assert.ok(sync.endsWith(`[View diff](${url}.diff)`));
   assert.match(edited, /^\*✏️ Review edited\* \\#752/);
+  assert.ok(edited.includes("alice · Approved · [Open review]"));
   assert.match(dismissed, /^\*Review dismissed\* \\#752/);
   assert.ok(dismissed.endsWith(`[Open review](${url}#pullrequestreview-10)`));
 });
@@ -167,4 +174,24 @@ test("Telegram requests disable link previews and keep the forum topic", async (
     parse_mode: "MarkdownV2",
     link_preview_options: { is_disabled: true },
   });
+});
+
+test("HTTP 200 without Telegram delivery confirmation is a failure", async (t) => {
+  const post = t.mock.method(axios, "post", async () => ({ data: { ok: false, error_code: 400 } }));
+  await assert.rejects(
+    sendMessage("-1001", "42", "test message", "https://example.test/sendMessage"),
+    /Telegram did not confirm message delivery/,
+  );
+  assert.equal(post.mock.callCount(), 1);
+});
+
+test("a retry_after outside the job budget does not retry early", async (t) => {
+  t.mock.method(global, "setTimeout", (callback) => queueMicrotask(callback));
+  const error = Object.assign(new Error("rate limited"), {
+    isAxiosError: true,
+    response: { status: 429, data: { parameters: { retry_after: 500 } } },
+  });
+  const post = t.mock.method(axios, "post", async () => { throw error; });
+  await assert.rejects(sendMessage("-1001", "42", "test message", "https://example.test/sendMessage"), error);
+  assert.equal(post.mock.callCount(), 1);
 });
