@@ -58,11 +58,14 @@ test("approval uses the recorded review author", () => {
   assert.match(formatPullRequestReviewMessage(event, []), /^\*✅ Approved by bob\*/);
 });
 
-test("a changes request shows one count, a short excerpt and a direct review link", () => {
-  const body = "Please fix the dispatch order.\n\nUnrelated long explanation.";
-  const comments = Array.from({ length: 26 }, (_, i) => comment(i));
+test("a changes request shows context, two inline previews and a direct review link", () => {
+  const body = "Please fix the dispatch order.\n\nAdd a regression test for the timing.";
+  const comments = Array.from({ length: 26 }, (_, i) => comment(i + 1));
   assert.equal(formatPullRequestReviewMessage(reviewEvent("changes_requested", body), comments), [
-    "*⚠️ Changes requested* \\#752", title, "Please fix the dispatch order\\.",
+    "*⚠️ Changes requested* \\#752", title,
+    "Please fix the dispatch order\\.\nAdd a regression test for the timing\\.",
+    `• [Tests/HdrTest\\.kt](${url}#discussion_r1) · Finding 1`,
+    `• [Tests/HdrTest\\.kt](${url}#discussion_r2) · Finding 2`,
     `alice · 26 inline comments · [Open review](${url}#pullrequestreview-10)`,
   ].join("\n"));
 });
@@ -101,11 +104,11 @@ test("a long PR description keeps one short prose excerpt and the PR link", () =
     "```js",
     "const incidentalExample = 1;",
     "```",
-    "A".repeat(400),
+    "A".repeat(550),
     "More implementation details.",
   ].join("\n");
   assert.equal(formatPullRequestMessage(pullRequestEvent("opened", { body })), [
-    "*🚀 Opened* \\#752", title, "A".repeat(220) + "…", `alice · [Open PR](${url})`,
+    "*🚀 Opened* \\#752", title, "A".repeat(440) + "…", `alice · [Open PR](${url})`,
   ].join("\n"));
 });
 
@@ -135,6 +138,13 @@ test("single comments and thread replies link directly to the comment", () => {
       `alice · [Open comment](${item.html_url})`,
     ].join("\n"));
   }
+});
+
+test("a short reply keeps the follow-up line that explains what changed", () => {
+  const item = comment(2, { body: "Fixed.\nThe timeout now starts after dispatch.", in_reply_to_id: 1 });
+  const message = formatPullRequestReviewMessage(reviewEvent("commented"), [item]);
+  assert.ok(message.includes("Fixed\\.\nThe timeout now starts after dispatch\\."));
+  assert.ok(message.endsWith(`[Open comment](${item.html_url})`));
 });
 
 test("standalone comment events keep their headings and valid destinations", () => {

@@ -47,9 +47,10 @@ or refer to [this](https://core.telegram.org/bots#3-how-do-i-create-a-bot) on ho
 When GitHub requests a review, the message names the person or team in that event.
 
 Messages show the outcome first and link directly to the PR, review, or comment. Telegram
-link previews are disabled. A review is sent as one message, with an inline comment count
-when available. Every inline comment also fires `pull_request_review_comment` `created`, which
-skips its own message when the review covers it. A thread reply or a single comment is a
+link previews are disabled. A review is sent as one message with a short excerpt of the
+review, up to two inline comment previews, and the comment count when available. Every inline
+comment also fires `pull_request_review_comment` `created`. That event skips its own message
+when the review covers it. A thread reply or a single comment is a
 review with no text and one comment, and is sent as that comment. Reading the comments uses
 `github_token` (default `github.token`, needs `pull-requests: read`). Without that access each
 event is sent on its own. A Telegram 429 is retried after `retry_after` if the wait fits the job budget. Listen to both

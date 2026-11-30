@@ -45889,7 +45889,10 @@ exports.formatPullRequestReviewCommentMessage = formatPullRequestReviewCommentMe
 const telegramify_markdown_1 = __importDefault(__nccwpck_require__(4751));
 const review_1 = __nccwpck_require__(7491);
 const MAX_TITLE_LENGTH = 256;
-const MAX_EXCERPT_LENGTH = 220;
+const MAX_EXCERPT_LENGTH = 440;
+const MAX_EXCERPT_LINES = 5;
+const MAX_INLINE_PREVIEWS = 2;
+const MAX_INLINE_EXCERPT_LENGTH = 120;
 const REVIEW_STATUSES = {
     changes_requested: "⚠️ Changes requested",
     commented: "💬 Review comments",
@@ -45907,9 +45910,10 @@ function formatTitle(text, richText) {
         ? "`" + part.slice(1, -1).replace(/([\\`])/g, "\\$1") + "`"
         : (0, review_1.escapeMarkdown)(part)).join("");
 }
-function excerpt(text, richText) {
+function excerpt(text, richText, length = MAX_EXCERPT_LENGTH, lineCount = MAX_EXCERPT_LINES) {
     var _a;
     const prose = (text !== null && text !== void 0 ? text : "").replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+    const lines = [];
     let fence = "";
     for (const rawLine of prose.split(/\r?\n/)) {
         const line = rawLine.trim();
@@ -45926,19 +45930,37 @@ function excerpt(text, richText) {
         }
         if (!line || /^#{1,6}(\s|$)/.test(line) || /^[-*_]{3,}$/.test(line))
             continue;
-        const preview = (0, review_1.clip)(line, MAX_EXCERPT_LENGTH);
-        return richText ? (0, telegramify_markdown_1.default)(preview, "escape").trim() : (0, review_1.escapeMarkdown)(preview);
+        lines.push(line);
+        if (lines.length >= lineCount)
+            break;
     }
-    return "";
+    if (lines.length === 0)
+        return "";
+    const preview = (0, review_1.clip)(lines.join("\n"), length);
+    return richText ? (0, telegramify_markdown_1.default)(preview, "escape").trim() : (0, review_1.escapeMarkdown)(preview);
+}
+function inlinePreviews(comments, richText) {
+    const previews = [];
+    for (const comment of comments) {
+        const summary = excerpt(comment.body, richText, MAX_INLINE_EXCERPT_LENGTH, 1);
+        if (!summary)
+            continue;
+        const file = (0, review_1.clip)(comment.path.split("/").slice(-2).join("/"), 80);
+        previews.push(`• ${link({ label: file, url: comment.html_url })} · ${summary}`);
+        if (previews.length >= MAX_INLINE_PREVIEWS)
+            break;
+    }
+    return previews;
 }
 function render(pr, status, target, richText, options = {}) {
-    var _a;
+    var _a, _b;
     const footer = [...((_a = options.context) !== null && _a !== void 0 ? _a : []).map(review_1.escapeMarkdown), link(target)].join(" · ");
     return [
         `*${(0, review_1.escapeMarkdown)(status)}* \\#${pr.number}`,
         formatTitle(pr.title, richText),
         options.location,
         excerpt(options.body, richText),
+        ...((_b = options.previews) !== null && _b !== void 0 ? _b : []),
         footer,
     ].filter(Boolean).join("\n");
 }
@@ -45987,7 +46009,11 @@ function formatPullRequestReviewMessage(payload, comments, richText = true) {
                 const count = comments.length;
                 context.push(`${count} inline ${count === 1 ? "comment" : "comments"}`);
             }
-            return render(pr, status, target, richText, { body: review.body, context });
+            return render(pr, status, target, richText, {
+                body: review.body,
+                previews: comments ? inlinePreviews(comments, richText) : [],
+                context,
+            });
         }
         case "dismissed":
             return render(pr, "Review dismissed", target, richText, { context: [sender.login] });

@@ -8,7 +8,10 @@ import { clip, escapeMarkdown, formatLocation, singleComment } from "./review";
 import type { ReviewComment } from "./review";
 
 const MAX_TITLE_LENGTH = 256;
-const MAX_EXCERPT_LENGTH = 220;
+const MAX_EXCERPT_LENGTH = 440;
+const MAX_EXCERPT_LINES = 5;
+const MAX_INLINE_PREVIEWS = 2;
+const MAX_INLINE_EXCERPT_LENGTH = 120;
 const REVIEW_STATUSES: Record<string, string | undefined> = {
   changes_requested: "⚠️ Changes requested",
   commented: "💬 Review comments",
@@ -33,8 +36,14 @@ function formatTitle(text: string, richText: boolean): string {
   ).join("");
 }
 
-function excerpt(text: string | null | undefined, richText: boolean): string {
+function excerpt(
+  text: string | null | undefined,
+  richText: boolean,
+  length = MAX_EXCERPT_LENGTH,
+  lineCount = MAX_EXCERPT_LINES,
+): string {
   const prose = (text ?? "").replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const lines: string[] = [];
   let fence = "";
   for (const rawLine of prose.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -50,10 +59,24 @@ function excerpt(text: string | null | undefined, richText: boolean): string {
       continue;
     }
     if (!line || /^#{1,6}(\s|$)/.test(line) || /^[-*_]{3,}$/.test(line)) continue;
-    const preview = clip(line, MAX_EXCERPT_LENGTH);
-    return richText ? telegramifyMarkdown(preview, "escape").trim() : escapeMarkdown(preview);
+    lines.push(line);
+    if (lines.length >= lineCount) break;
   }
-  return "";
+  if (lines.length === 0) return "";
+  const preview = clip(lines.join("\n"), length);
+  return richText ? telegramifyMarkdown(preview, "escape").trim() : escapeMarkdown(preview);
+}
+
+function inlinePreviews(comments: ReviewComment[], richText: boolean): string[] {
+  const previews: string[] = [];
+  for (const comment of comments) {
+    const summary = excerpt(comment.body, richText, MAX_INLINE_EXCERPT_LENGTH, 1);
+    if (!summary) continue;
+    const file = clip(comment.path.split("/").slice(-2).join("/"), 80);
+    previews.push(`• ${link({ label: file, url: comment.html_url })} · ${summary}`);
+    if (previews.length >= MAX_INLINE_PREVIEWS) break;
+  }
+  return previews;
 }
 
 function render(
@@ -61,7 +84,7 @@ function render(
   status: string,
   target: Link,
   richText: boolean,
-  options: { body?: string | null; location?: string; context?: string[] } = {},
+  options: { body?: string | null; location?: string; previews?: string[]; context?: string[] } = {},
 ): string {
   const footer = [...(options.context ?? []).map(escapeMarkdown), link(target)].join(" · ");
   return [
@@ -69,6 +92,7 @@ function render(
     formatTitle(pr.title, richText),
     options.location,
     excerpt(options.body, richText),
+    ...(options.previews ?? []),
     footer,
   ].filter(Boolean).join("\n");
 }
@@ -129,7 +153,11 @@ export function formatPullRequestReviewMessage(
         const count = comments.length;
         context.push(`${count} inline ${count === 1 ? "comment" : "comments"}`);
       }
-      return render(pr, status, target, richText, { body: review.body, context });
+      return render(pr, status, target, richText, {
+        body: review.body,
+        previews: comments ? inlinePreviews(comments, richText) : [],
+        context,
+      });
     }
     case "dismissed":
       return render(pr, "Review dismissed", target, richText, { context: [sender.login] });
