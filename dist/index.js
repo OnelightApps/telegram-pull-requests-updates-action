@@ -45908,9 +45908,9 @@ const MAX_INLINE_PREVIEWS = 5;
 const MAX_INLINE_EXCERPT_LENGTH = 120;
 const REVIEW_STATUSES = {
     approved: "✅ Approved",
-    changes_requested: "⚠️ Changes requested",
-    commented: "💬 Review comments",
-    dismissed: "Review dismissed",
+    changes_requested: "⚠️ Changes Requested",
+    commented: "💬 Review Comments",
+    dismissed: "Review Dismissed",
 };
 function link({ label, url }) {
     // MarkdownV2 has different escaping rules inside a link destination.
@@ -45922,6 +45922,9 @@ function profile(user, names) {
     const preferred = typeof mapped === "string" ? mapped.trim() : "";
     const label = (0, review_1.clip)((preferred || ((_a = user.name) === null || _a === void 0 ? void 0 : _a.trim()) || user.login).replace(/\s+/g, " "), 100);
     return user.html_url ? link({ label, url: user.html_url }) : (0, review_1.escapeMarkdown)(label);
+}
+function person(label, value) {
+    return `*${(0, review_1.escapeMarkdown)(label)}:* ${value}`;
 }
 function excerpt(text, richText, length = MAX_EXCERPT_LENGTH, lineCount = MAX_EXCERPT_LINES) {
     var _a;
@@ -45963,44 +45966,42 @@ function render(pr, status, richText, options) {
     var _a;
     const number = link({ label: `#${pr.number}`, url: pr.html_url });
     const title = (0, review_1.escapeMarkdown)((0, review_1.clip)(pr.title, MAX_TITLE_LENGTH));
-    const lines = [`*${(0, review_1.escapeMarkdown)(status)}* · ${number}`, "", `*${title}*`, ...options.people];
-    const details = [options.location, excerpt(options.body, richText), ...((_a = options.previews) !== null && _a !== void 0 ? _a : [])]
-        .filter(Boolean).join("\n");
+    const lines = [(0, review_1.escapeMarkdown)(status), "", `*${title}*`, ...options.people];
+    const details = [
+        options.location, excerpt(options.body, richText), ...((_a = options.previews) !== null && _a !== void 0 ? _a : []), options.context,
+    ].filter(Boolean).join("\n");
     if (details)
         lines.push("", details);
-    if (options.context)
-        lines.push(options.context);
-    if (options.target)
-        lines.push(link(options.target));
+    lines.push("", options.target ? `${link(options.target)} · ${number}` : number);
     return lines.join("\n");
 }
 function formatPullRequestMessage(payload, richText = true, names = {}) {
     var _a;
     const { action, pull_request: pr, sender } = payload;
     const actor = profile(sender, names);
-    const people = [`By: ${actor}`];
+    const people = [person("By", actor)];
     switch (action) {
         case "opened":
             return render(pr, "🚀 Opened", richText, { body: pr.body, people });
         case "ready_for_review":
-            return render(pr, "👀 Ready for review", richText, { people });
+            return render(pr, "👀 Ready for Review", richText, { people });
         case "closed":
             return pr.merged
-                ? render(pr, "🔀 Merged", richText, { people: [`Merged by: ${actor}`] })
-                : render(pr, "Closed without merge", richText, { people: [`Closed by: ${actor}`] });
+                ? render(pr, "🔀 Merged", richText, { people: [person("Merged by", actor)] })
+                : render(pr, "Closed Without Merge", richText, { people: [person("Closed by", actor)] });
         case "review_requested": {
             const reviewer = "requested_reviewer" in payload ? payload.requested_reviewer : undefined;
             const team = "requested_team" in payload ? payload.requested_team : undefined;
             const recipient = reviewer ? profile(reviewer, names) : (0, review_1.escapeMarkdown)(((_a = team === null || team === void 0 ? void 0 : team.name) === null || _a === void 0 ? void 0 : _a.trim()) || (team === null || team === void 0 ? void 0 : team.slug) || "");
-            const requestPeople = [`Requested by: ${actor}`];
+            const requestPeople = [person("Requested by", actor)];
             if (recipient)
-                requestPeople.push(`Reviewer: ${recipient}`);
-            return render(pr, "👀 Review requested", richText, { people: requestPeople });
+                requestPeople.push(person("Reviewer", recipient));
+            return render(pr, "👀 Review Requested", richText, { people: requestPeople });
         }
         case "synchronize":
             return render(pr, "🔄 Updated", richText, {
                 people,
-                target: { label: "View diff", url: pr.diff_url },
+                target: { label: "Diff", url: pr.diff_url },
             });
         default:
             throw new Error(`Unsupported action: ${action}`);
@@ -46009,7 +46010,7 @@ function formatPullRequestMessage(payload, richText = true, names = {}) {
 function formatPullRequestReviewMessage(payload, comments, richText = true, names = {}) {
     var _a, _b;
     const { action, pull_request: pr, sender, review } = payload;
-    const target = { label: "Open review", url: review.html_url };
+    const target = { label: "Review", url: review.html_url };
     switch (action) {
         case "submitted": {
             const reviewer = (_a = review.user) !== null && _a !== void 0 ? _a : sender;
@@ -46017,15 +46018,15 @@ function formatPullRequestReviewMessage(payload, comments, richText = true, name
             const authorLink = profile(author, names);
             const single = comments && (0, review_1.singleComment)(review, comments);
             if (single) {
-                return render(pr, single.in_reply_to_id ? "💬 Reply" : "💬 New comment", richText, {
+                return render(pr, single.in_reply_to_id ? "💬 Reply" : "💬 New Comment", richText, {
                     body: single.body,
                     location: (0, review_1.formatLocation)(single),
-                    people: [`By: ${authorLink}`],
-                    target: { label: "Open comment", url: single.html_url },
+                    people: [person("By", authorLink)],
+                    target: { label: "Comment", url: single.html_url },
                 });
             }
             const state = review.state.toLowerCase();
-            const status = (_b = REVIEW_STATUSES[state]) !== null && _b !== void 0 ? _b : "Review submitted";
+            const status = (_b = REVIEW_STATUSES[state]) !== null && _b !== void 0 ? _b : "Review Submitted";
             let context;
             if (comments === null || comments === void 0 ? void 0 : comments.length) {
                 const count = comments.length;
@@ -46037,22 +46038,22 @@ function formatPullRequestReviewMessage(payload, comments, richText = true, name
             return render(pr, status, richText, {
                 body: review.body,
                 previews: comments ? inlinePreviews(comments, richText) : [],
-                people: [`Reviewer: ${authorLink}`],
+                people: [person("Reviewer", authorLink)],
                 context,
                 target,
             });
         }
         case "dismissed":
-            return render(pr, "Review dismissed", richText, {
-                people: [`Dismissed by: ${profile(sender, names)}`],
+            return render(pr, "Review Dismissed", richText, {
+                people: [person("Dismissed by", profile(sender, names))],
                 target,
             });
         case "edited": {
             const state = review.state.toLowerCase().replace(/_/g, " ");
             const label = state.charAt(0).toUpperCase() + state.slice(1);
-            return render(pr, "✏️ Review edited", richText, {
+            return render(pr, "✏️ Review Edited", richText, {
                 body: review.body,
-                people: [`Edited by: ${profile(sender, names)}`],
+                people: [person("Edited by", profile(sender, names))],
                 context: (0, review_1.escapeMarkdown)(label),
                 target,
             });
@@ -46063,19 +46064,19 @@ function formatPullRequestReviewMessage(payload, comments, richText = true, name
 }
 function formatPullRequestReviewCommentMessage(payload, richText = true, names = {}) {
     const { action, pull_request: pr, sender, comment } = payload;
-    const target = { label: "Open comment", url: comment.html_url };
+    const target = { label: "Comment", url: comment.html_url };
     const actor = profile(sender, names);
     const options = { body: comment.body, location: (0, review_1.formatLocation)(comment), target };
     switch (action) {
         case "created":
-            return render(pr, comment.in_reply_to_id ? "💬 Reply" : "💬 New comment", richText, {
+            return render(pr, comment.in_reply_to_id ? "💬 Reply" : "💬 New Comment", richText, {
                 ...options,
-                people: [`By: ${actor}`],
+                people: [person("By", actor)],
             });
         case "edited":
-            return render(pr, "✏️ Comment edited", richText, { ...options, people: [`Edited by: ${actor}`] });
+            return render(pr, "✏️ Comment Edited", richText, { ...options, people: [person("Edited by", actor)] });
         case "deleted":
-            return render(pr, "Comment deleted", richText, { people: [`Deleted by: ${actor}`] });
+            return render(pr, "Comment Deleted", richText, { people: [person("Deleted by", actor)] });
         default:
             throw new Error(`Unsupported action: ${action}`);
     }
