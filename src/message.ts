@@ -19,7 +19,7 @@ const REVIEW_STATUSES: Record<string, string | undefined> = {
   dismissed: "Review Dismissed",
 };
 
-type PullRequest = { number: number; title: string; html_url: string };
+type PullRequest = { number: number; title: string; html_url: string; draft?: boolean };
 type GitHubUser = { id?: number; login: string; name?: string | null; html_url?: string };
 export type UserNames = Record<string, unknown>;
 type Link = { label: string; url: string };
@@ -94,12 +94,13 @@ function render(
 ): string {
   const number = link({ label: `#${pr.number}`, url: pr.html_url });
   const title = escapeMarkdown(clip(pr.title, MAX_TITLE_LENGTH));
-  const lines = [escapeMarkdown(status), "", `*${title}*`, ...options.people];
+  const header = `${escapeMarkdown(status)} · ${number}${pr.draft ? " · Draft" : ""}`;
+  const lines = [header, `*Title: ${title}*`, ...options.people];
   const details = [
     options.location, excerpt(options.body, richText), ...(options.previews ?? []), options.context,
   ].filter(Boolean).join("\n");
   if (details) lines.push("", details);
-  lines.push("", options.target ? `${link(options.target)} · ${number}` : number);
+  if (options.target) lines.push("", link(options.target));
   return lines.join("\n");
 }
 
@@ -125,15 +126,9 @@ export function formatPullRequestMessage(
       const reviewer = "requested_reviewer" in payload ? payload.requested_reviewer : undefined;
       const team = "requested_team" in payload ? payload.requested_team : undefined;
       const recipient = reviewer ? profile(reviewer, names) : escapeMarkdown(team?.name?.trim() || team?.slug || "");
-      const number = link({ label: `#${pr.number}`, url: pr.html_url });
-      const title = escapeMarkdown(clip(pr.title, MAX_TITLE_LENGTH));
-      const lines = [
-        `👀 Review Requested · ${number}`,
-        `*Title: ${title}*`,
-        person("Requested by", actor),
-      ];
-      if (recipient) lines.push(person("Reviewer", recipient));
-      return lines.join("\n");
+      const requestPeople = [person("Requested by", actor)];
+      if (recipient) requestPeople.push(person("Reviewer", recipient));
+      return render(pr, "👀 Review Requested", richText, { people: requestPeople });
     }
     case "synchronize":
       return render(pr, "🔄 Updated", richText, {
