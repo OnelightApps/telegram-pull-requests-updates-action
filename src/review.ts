@@ -7,13 +7,7 @@ export interface ReviewComment {
   in_reply_to_id?: number;
 }
 
-export const MAX_LISTED_COMMENTS = 5;
-const EXCERPT_LENGTH = 150;
-
-/*Escape markdown characters based on
-  https://core.telegram.org/bots/api#markdownv2-style
-  ignore pre and code entities as we do not use.
-*/
+// Escape ordinary MarkdownV2 text. Code spans use their own escaping rules.
 export const escapeMarkdown = (text: string): string => {
   return text.replace(/([\\_*\[\]()~`>#+\-=|{}.!])/g, "\\$1");
 };
@@ -37,27 +31,9 @@ export const clip = (text: string, length: number): string => {
   return chars.length > length ? chars.slice(0, length).join("") + "…" : text;
 };
 
-// Fences (```suggestion) and HTML comments make poor excerpts, so the first prose line is used.
-const plainLine = (line: string): string =>
-  /^\s*(```|<!--)/.test(line)
-    ? ""
-    : line.replace(/^[#>\s]+/, "").replace(/\*\*(\S.*?)\*\*/g, "$1").replace(/~~(\S.*?)~~/g, "$1").replace(/`/g, "").trim();
-
-// The review comments API has no line numbers, so an entry names the file and links the comment.
-export const formatCommentList = (comments: ReviewComment[], listed = MAX_LISTED_COMMENTS): string => {
-  if (comments.length === 0) return "";
-
-  const lines = comments.slice(0, listed).map((comment) => {
-    const file = comment.path.split("/").pop() ?? comment.path;
-    // Plain text: a clipped excerpt can't keep its markdown entities balanced.
-    const firstLine = comment.body.split("\n").map(plainLine).find((l) => l) ?? "";
-    const excerpt = clip(firstLine, EXCERPT_LENGTH);
-    return `• [${escapeMarkdown(file)}](${comment.html_url}) ${escapeMarkdown(excerpt)}`;
-  });
-  const more = comments.length - lines.length;
-  if (more > 0) lines.push(escapeMarkdown(`…and ${more} more`));
-
-  return `*Comments \\(${comments.length}\\):*\n${lines.join("\n")}`;
+export const clipPath = (path: string, length: number): string => {
+  const chars = Array.from(path);
+  return chars.length > length ? "…" + chars.slice(chars.length - length + 1).join("") : path;
 };
 
-export const formatLocation = (comment: ReviewComment): string => "`" + escapeCode(comment.path) + "`";
+export const formatLocation = (comment: ReviewComment): string => "`" + escapeCode(clipPath(comment.path, 120)) + "`";

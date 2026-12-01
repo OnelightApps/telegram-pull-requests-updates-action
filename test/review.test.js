@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { singleComment, formatCommentList, escapeMarkdown, clip } = require("../lib/review");
-const { retryDelay } = require("../lib/send_message");
+const { singleComment, escapeMarkdown, clip, formatLocation } = require("../lib/review");
+const { formatTelegramSendError, isMarkdownParseError, retryDelay } = require("../lib/send_message");
 
 const comment = (n, extra = {}) => ({ body: `**Finding** ${n}.\nDetails`, path: "Sources/A.swift", html_url: `https://x/c${n}`, ...extra });
 
@@ -18,35 +18,45 @@ test("a review with text, a verdict or several comments stays a review", () => {
   assert.strictEqual(singleComment({ body: "", state: "approved" }, []), undefined);
 });
 
-test("the list shows the first comments and counts the rest", () => {
-  const list = formatCommentList(Array.from({ length: 26 }, (_, i) => comment(i + 1)));
-  assert.match(list, /^\*Comments \\\(26\\\):\*/);
-  assert.strictEqual((list.match(/^• /gm) || []).length, 5);
-  assert.ok(list.includes("• [A\\.swift](https://x/c1) Finding 1\\.\n"), list);
-  assert.match(list, /…and 21 more$/);
-  assert.strictEqual(formatCommentList([]), "");
-  assert.strictEqual(formatCommentList([comment(1), comment(2)], 0), "*Comments \\(2\\):*\n…and 2 more");
-  assert.ok(formatCommentList([comment(1, { body: "`feed_age_days` is **wrong**" })]).includes("feed\\_age\\_days is wrong"));
-});
-
 test("escaping and clipping keep MarkdownV2 valid", () => {
   assert.strictEqual(escapeMarkdown("a\\.b"), "a\\\\\\.b");
   assert.strictEqual(clip("ab😀c", 3), "ab😀…");
   assert.strictEqual(clip("ab😀", 2), "ab…");
-  const list = formatCommentList([comment(1, { body: "```suggestion\nUse `__init__` here **now**" })]);
-  assert.ok(list.includes(") Use \\_\\_init\\_\\_ here now"), list);
-  assert.ok(formatCommentList([comment(1, { body: "<!-- marker -->\nReal text" })]).includes(") Real text"));
+});
+
+test("long comment locations keep the filename and escape code characters", () => {
+  const suffix = "😀/Export/HDR`Exporter.swift";
+  const visiblePath = "…" + "a".repeat(119 - Array.from(suffix).length) + suffix;
+  assert.strictEqual(formatLocation(comment(1, { path: "a".repeat(140) + suffix })),
+    "`" + visiblePath.replace("`", "\\`") + "`");
 });
 
 const axiosError = (status, data) => ({ isAxiosError: true, response: status && { status, data } });
 
 test("429 waits as Telegram asks, other client errors are final", () => {
   assert.strictEqual(retryDelay(axiosError(429, { parameters: { retry_after: 5 } }), 1), 6);
-  assert.strictEqual(retryDelay(axiosError(429, { parameters: { retry_after: 500 } }), 1), 60);
+  assert.strictEqual(retryDelay(axiosError(429, { parameters: { retry_after: 500 } }), 1), 501);
   assert.strictEqual(retryDelay(axiosError(429, {}), 4), 6);
   assert.strictEqual(retryDelay(axiosError(429, {}), 5), undefined);
   assert.strictEqual(retryDelay(axiosError(400, {}), 1), undefined);
   assert.strictEqual(retryDelay(axiosError(502, {}), 2), 6);
   assert.strictEqual(retryDelay(axiosError(undefined), 1), 3);
   assert.strictEqual(retryDelay(new Error("x"), 1), undefined);
+});
+
+test("escaped fallback is for explicit Markdown parse errors", () => {
+  assert.equal(isMarkdownParseError(axiosError(400, { description: "Bad Request: can't parse entities" })), true);
+  assert.equal(isMarkdownParseError(axiosError(400, { description: "Bad Request: message thread not found" })), false);
+  assert.equal(isMarkdownParseError(axiosError(403, { description: "can't parse entities" })), false);
+});
+
+test("Telegram failures report the API reason without printing the request or token", () => {
+  const token = "123:fake-token";
+  const error = axiosError(400, { description: `Bad Request: message thread not found\r\n${token}` });
+  error.config = { url: `https://api.telegram.org/bot${token}/sendMessage` };
+  assert.strictEqual(formatTelegramSendError(error, token),
+    "Telegram send failed (400): Bad Request: message thread not found [redacted]");
+  assert.strictEqual(formatTelegramSendError(axiosError(400, { description: {} }), token),
+    "Telegram send failed (400)");
+  assert.strictEqual(formatTelegramSendError(axiosError(undefined), token), "Telegram send failed (no response)");
 });

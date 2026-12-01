@@ -44,13 +44,19 @@ or refer to [this](https://core.telegram.org/bots#3-how-do-i-create-a-bot) on ho
 ---
 
 ### Notes
-When a review is requested this action will run for every reviewer.
+When GitHub requests a review, the message names the person or team in that event.
 
-A review is sent as one message. Every inline comment also fires `pull_request_review_comment`
-`created`, so that run sends nothing and the review's message lists its comments instead (the
-first 5, then a count). A thread reply or a single comment is a review with no text and one
-comment, and is sent as that comment. Reading the comments uses `github_token` (default
-`github.token`, needs `pull-requests: read`); without that access every event is sent on its own,
-as in 1.6.0. A Telegram 429 is retried after the `retry_after` it returns. Listen to both
+Messages show the outcome first. PR numbers link to the PR, and GitHub usernames link to
+their profiles. Display names come from the optional `user-names` input (`vars.CI_USER_NAMES`),
+then from the webhook, with the login as a fallback. Review and comment messages link directly
+to the discussion. Telegram link previews are disabled. A review is sent as one message with
+a short excerpt of the review, up to five linked inline comments, and the comment count when
+available. If the lookup fails after retries, the message reports that the inline comments are
+unavailable and links to the review. Every inline comment also fires
+`pull_request_review_comment` `created`. That event skips its own message
+when the review covers it. A thread reply or a single comment is a
+review with no text and one comment, and is sent as that comment. Reading the comments uses
+`github_token` (default `github.token`, needs `pull-requests: read`). Without that access each
+event is sent on its own. A Telegram 429 is retried after `retry_after` if the wait fits the job budget. Listen to both
 `pull_request_review` and `pull_request_review_comment`: with only the latter, new comments are
 skipped and never sent.

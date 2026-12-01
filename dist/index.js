@@ -45769,14 +45769,12 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 const core = __importStar(__nccwpck_require__(7484));
 const github = __importStar(__nccwpck_require__(3228));
-const send_message_1 = __importDefault(__nccwpck_require__(717));
-const telegramify_markdown_1 = __importDefault(__nccwpck_require__(4751));
+const send_message_1 = __importStar(__nccwpck_require__(717));
 const axios_1 = __importDefault(__nccwpck_require__(7269));
-const review_1 = __nccwpck_require__(7491);
+const message_1 = __nccwpck_require__(9568);
 async function run() {
-    var _a, _b;
+    const botToken = core.getInput("bot_token");
     try {
-        const botToken = core.getInput("bot_token");
         const chatId = core.getInput("chat_id");
         const topicId = core.getInput("topic_id");
         if (!botToken || !chatId) {
@@ -45785,7 +45783,7 @@ async function run() {
         const uri = `https://api.telegram.org/bot${botToken}/sendMessage`;
         const token = core.getInput("github_token");
         const { eventName, payload } = github.context;
-        // Each inline comment also fires its review's event, which lists it (see review.ts).
+        // A review's event already covers the inline comments attached to it.
         // Only when that list can't be read does the comment go out on its own, as before.
         if (eventName == "pull_request_review_comment" && payload.action == "created") {
             const reviewId = payload.comment.pull_request_review_id;
@@ -45797,26 +45795,27 @@ async function run() {
         const comments = eventName == "pull_request_review" && payload.action == "submitted"
             ? await reviewComments(token, payload.review.id)
             : undefined;
-        const buildMessage = () => buildEventMessage(comments);
-        const message = buildMessage();
+        const names = readUserNames(core.getInput("user-names"));
+        const message = buildEventMessage(comments, names);
         try {
             await (0, send_message_1.default)(chatId, topicId, message, uri);
         }
         catch (error) {
-            // Telegram rejects broken entities with 400, so resend with plain escaped text.
-            if (!axios_1.default.isAxiosError(error) || ((_a = error.response) === null || _a === void 0 ? void 0 : _a.status) !== 400)
+            if (!(0, send_message_1.isMarkdownParseError)(error))
                 throw error;
-            console.debug("Rich text rejected, resending escaped: ", (_b = error.response) === null || _b === void 0 ? void 0 : _b.data);
-            richText = false;
-            await (0, send_message_1.default)(chatId, topicId, buildMessage(), uri);
+            core.debug("Telegram rejected Markdown entities. Retrying with escaped text.");
+            await (0, send_message_1.default)(chatId, topicId, buildEventMessage(comments, names, false), uri);
         }
         core.debug(`Message sent!`);
         core.setOutput("Finshed time", new Date().toTimeString());
     }
     catch (error) {
-        console.debug(`Error: `, error);
-        if (error instanceof Error)
-            core.setFailed(error.message);
+        if (axios_1.default.isAxiosError(error)) {
+            core.setFailed((0, send_message_1.formatTelegramSendError)(error, botToken));
+        }
+        else {
+            core.setFailed(error instanceof Error ? error.message : "PR notification failed");
+        }
     }
 }
 // The review's inline comments; undefined when the token has no access (each comment then
@@ -45840,240 +45839,239 @@ const reviewComments = async (token, reviewId, perPage = 100) => {
         catch (error) {
             const status = error.status;
             if (status === 401 || status === 403 || status === 404) {
-                core.warning(`No access to the comments of review ${reviewId}, each is sent on its own: ${error}`);
+                core.warning(`No access to the comments of review ${reviewId}, each is sent on its own (HTTP ${status})`);
                 return undefined;
             }
             if (attempt >= 3) {
-                core.warning(`Could not read the comments of review ${reviewId}: ${error}`);
+                core.warning(`Could not read the comments of review ${reviewId} (${status !== null && status !== void 0 ? status : "no response"})`);
                 return null;
             }
             await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
         }
     }
 };
+function readUserNames(input) {
+    if (!input)
+        return {};
+    try {
+        const names = JSON.parse(input);
+        if (names && typeof names === "object" && !Array.isArray(names))
+            return names;
+    }
+    catch {
+        // An invalid mapping should still allow delivery with names from the event.
+    }
+    core.warning("Invalid user-names mapping. Using names from the GitHub event.");
+    return {};
+}
 // Rebuilt on fallback, so keep it free of side effects.
-const buildEventMessage = (comments) => {
+const buildEventMessage = (comments, names, richText = true) => {
     if (github.context.eventName == "pull_request") {
         const payload = github.context.payload;
-        return formatPullRequestMessage(payload);
+        return (0, message_1.formatPullRequestMessage)(payload, richText, names);
     }
     else if (github.context.eventName == "pull_request_review") {
         const payload = github.context.payload;
-        return formatPullRequestReviewMessage(payload, comments);
+        return (0, message_1.formatPullRequestReviewMessage)(payload, comments, richText, names);
     }
     else if (github.context.eventName == "pull_request_review_comment") {
         const payload = github.context.payload;
-        return formatPullRequestReviewCommentMessage(payload);
+        return (0, message_1.formatPullRequestReviewCommentMessage)(payload, richText, names);
     }
     else {
         throw new Error("This action only works on pull_request & pull_request_review & pull_request_review_comment events");
     }
 };
-// Format the pull request message based on the event type, new pull or review request.
-const formatPullRequestMessage = (payload) => {
+run();
+
+
+/***/ }),
+
+/***/ 9568:
+/***/ (function(__unused_webpack_module, exports, __nccwpck_require__) {
+
+"use strict";
+
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.formatPullRequestMessage = formatPullRequestMessage;
+exports.formatPullRequestReviewMessage = formatPullRequestReviewMessage;
+exports.formatPullRequestReviewCommentMessage = formatPullRequestReviewCommentMessage;
+const telegramify_markdown_1 = __importDefault(__nccwpck_require__(4751));
+const review_1 = __nccwpck_require__(7491);
+const MAX_TITLE_LENGTH = 256;
+const MAX_EXCERPT_LENGTH = 440;
+const MAX_EXCERPT_LINES = 5;
+const MAX_INLINE_PREVIEWS = 5;
+const MAX_INLINE_EXCERPT_LENGTH = 120;
+const REVIEW_STATUSES = {
+    approved: "✅ Approved",
+    changes_requested: "⚠️ Changes requested",
+    commented: "💬 Review comments",
+    dismissed: "Review dismissed",
+};
+function link({ label, url }) {
+    // MarkdownV2 has different escaping rules inside a link destination.
+    return `[${(0, review_1.escapeMarkdown)(label)}](${url.replace(/([\\)])/g, "\\$1")})`;
+}
+function profile(user, names) {
     var _a;
-    const { action, pull_request, repository, sender, number } = payload;
-    const { name, owner } = repository;
-    const { title, body, draft } = pull_request;
-    const prTitle = formatTitle(title);
-    const prDescription = formatBody(body);
-    const ownerName = (0, review_1.escapeMarkdown)(owner.login);
-    const repoName = (0, review_1.escapeMarkdown)(name);
-    const senderName = (0, review_1.escapeMarkdown)(sender.login);
-    let message = "";
+    const mapped = user.id === undefined ? undefined : names[String(user.id)];
+    const preferred = typeof mapped === "string" ? mapped.trim() : "";
+    const label = (0, review_1.clip)((preferred || ((_a = user.name) === null || _a === void 0 ? void 0 : _a.trim()) || user.login).replace(/\s+/g, " "), 100);
+    return user.html_url ? link({ label, url: user.html_url }) : (0, review_1.escapeMarkdown)(label);
+}
+function formatTitle(text, richText) {
+    const title = (0, review_1.clip)(text, MAX_TITLE_LENGTH);
+    if (!richText)
+        return (0, review_1.escapeMarkdown)(title);
+    return title.split(/(`[^`]+`)/).map((part) => /^`[^`]+`$/.test(part)
+        ? "`" + part.slice(1, -1).replace(/([\\`])/g, "\\$1") + "`"
+        : (0, review_1.escapeMarkdown)(part)).join("");
+}
+function excerpt(text, richText, length = MAX_EXCERPT_LENGTH, lineCount = MAX_EXCERPT_LINES) {
+    var _a;
+    const prose = (text !== null && text !== void 0 ? text : "").replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+    const lines = [];
+    let fence = "";
+    for (const rawLine of prose.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        const marker = (_a = line.match(/^(`{3,}|~{3,})/)) === null || _a === void 0 ? void 0 : _a[0];
+        if (fence) {
+            if ((marker === null || marker === void 0 ? void 0 : marker[0]) === fence[0] && marker.length >= fence.length && marker === line) {
+                fence = "";
+            }
+            continue;
+        }
+        if (marker) {
+            fence = marker;
+            continue;
+        }
+        if (!line || /^#{1,6}(\s|$)/.test(line) || /^[-*_]{3,}$/.test(line))
+            continue;
+        lines.push(line);
+        if (lines.length >= lineCount)
+            break;
+    }
+    if (lines.length === 0)
+        return "";
+    const preview = (0, review_1.clip)(lines.join("\n"), length);
+    return richText ? (0, telegramify_markdown_1.default)(preview, "escape").trim() : (0, review_1.escapeMarkdown)(preview);
+}
+function inlinePreviews(comments, richText) {
+    return comments.slice(0, MAX_INLINE_PREVIEWS).map((comment) => {
+        const summary = excerpt(comment.body, richText, MAX_INLINE_EXCERPT_LENGTH, 1);
+        const file = (0, review_1.clipPath)(comment.path.split("/").slice(-2).join("/"), 80);
+        return `• ${link({ label: file, url: comment.html_url })}${summary ? ` · ${summary}` : ""}`;
+    });
+}
+function render(pr, status, richText, options = {}) {
+    var _a, _b;
+    const number = link({ label: `#${pr.number}`, url: pr.html_url });
+    const header = `*${(0, review_1.escapeMarkdown)(status)}* · ${number}\n${formatTitle(pr.title, richText)}`;
+    const details = [options.location, excerpt(options.body, richText), ...((_a = options.previews) !== null && _a !== void 0 ? _a : [])]
+        .filter(Boolean).join("\n");
+    const footer = [...((_b = options.context) !== null && _b !== void 0 ? _b : []), options.target && link(options.target)]
+        .filter(Boolean).join(" · ");
+    return [header, details, footer].filter(Boolean).join(details ? "\n\n" : "\n");
+}
+function formatPullRequestMessage(payload, richText = true, names = {}) {
+    var _a;
+    const { action, pull_request: pr, sender } = payload;
+    const actor = profile(sender, names);
+    const context = [actor];
     switch (action) {
         case "opened":
-            message = `🚀*Opened* \\\#${number}
-      *PR Title:* ${prTitle}
-      *PR Description:*
-      ${prDescription}
-      *Draft:* ${draft}
-      *By:* [${senderName}](https://github.com/${senderName})
-      [View Pull Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-            console.debug("Message: ", message);
-            return message;
+            return render(pr, "🚀 Opened", richText, { body: pr.body, context });
         case "ready_for_review":
-            message = `✔️*Ready For Review* \\\#${number}
-      *PR Title:* ${prTitle}
-      *By:* [${senderName}](https://github.com/${senderName})
-      [View Pull Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-            console.debug("Message: ", message);
-            return message;
+            return render(pr, "👀 Ready for review", richText, { context });
         case "closed":
-            message = `❌ *Closed* \\\#${number}
-      *PR Title:* ${prTitle}
-      *Draft:* ${draft}
-      *By:* [${senderName}](https://github.com/${senderName})
-      [View Pull Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-            console.debug("Message: ", message);
-            return message;
-        case "review_requested":
-            const { requested_reviewers } = pull_request;
-            const reviewer = requested_reviewers[0];
-            const { name } = reviewer;
-            const { login } = reviewer;
-            const reviewerName = (0, review_1.escapeMarkdown)((_a = name !== null && name !== void 0 ? name : login) !== null && _a !== void 0 ? _a : "");
-            message = `📝 *Review Requested*  \\\#${number}
-      *PR Title:* ${prTitle}
-      *By:* [${senderName}](https://github.com/${senderName})
-      *For:* [${reviewerName}](https://github.com/${reviewerName})
-      [View Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-            console.debug("Message: ", message);
-            return message;
+            return render(pr, pr.merged ? "🔀 Merged" : "Closed without merge", richText, { context });
+        case "review_requested": {
+            const reviewer = "requested_reviewer" in payload ? payload.requested_reviewer : undefined;
+            const team = "requested_team" in payload ? payload.requested_team : undefined;
+            const recipient = reviewer ? profile(reviewer, names) : (0, review_1.escapeMarkdown)(((_a = team === null || team === void 0 ? void 0 : team.name) === null || _a === void 0 ? void 0 : _a.trim()) || (team === null || team === void 0 ? void 0 : team.slug) || "");
+            return render(pr, "👀 Review requested", richText, {
+                context: recipient ? [`${actor} → ${recipient}`] : context,
+            });
+        }
         case "synchronize":
-            const { diff_url } = pull_request;
-            message = `🔄 *Updated* \\\#${number}
-      *PR Title:* ${prTitle}
-      *Draft:* ${draft}
-      *By:* [${senderName}](https://github.com/${senderName})
-      [View Difference](${diff_url})
-      [View Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-            console.debug("Message: ", message);
-            return message;
+            return render(pr, "🔄 Updated", richText, {
+                context,
+                target: { label: "View diff", url: pr.diff_url },
+            });
         default:
             throw new Error(`Unsupported action: ${action}`);
     }
-};
-// Format the pull request review message based on the event type, new pull or review request.
-const formatPullRequestReviewMessage = (payload, comments) => {
-    const { action, pull_request, repository, sender, review } = payload;
-    const { name, owner } = repository;
-    const { title, number, draft } = pull_request;
-    const { body, html_url, state } = review;
-    const prTitle = formatTitle(title);
-    const ownerName = (0, review_1.escapeMarkdown)(owner.login);
-    const repoName = (0, review_1.escapeMarkdown)(name);
-    const senderName = (0, review_1.escapeMarkdown)(sender.login);
-    const prState = (0, review_1.escapeMarkdown)(state);
-    const reviewText = formatBody(body);
-    let message = "";
+}
+function formatPullRequestReviewMessage(payload, comments, richText = true, names = {}) {
+    var _a, _b;
+    const { action, pull_request: pr, sender, review } = payload;
+    const target = { label: "Open review", url: review.html_url };
     switch (action) {
-        case "submitted":
+        case "submitted": {
+            const reviewer = (_a = review.user) !== null && _a !== void 0 ? _a : sender;
+            const author = reviewer.login === sender.login && !reviewer.name && sender.name ? sender : reviewer;
+            const authorLink = profile(author, names);
             const single = comments && (0, review_1.singleComment)(review, comments);
             if (single) {
-                message = `${single.in_reply_to_id ? "💬 *Reply*" : "📝 *New comment*"} \\\#${number}
-      *PR Title:* ${prTitle}
-      *By:* [${senderName}](https://github.com/${senderName})
-      *File:* ${(0, review_1.formatLocation)(single)}
-      *Text:* ${formatBody(single.body)}
-      [View Comment](${single.html_url})
-      [View Pull Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-                console.debug("Message: ", message);
-                return message;
+                return render(pr, single.in_reply_to_id ? "💬 Reply" : "💬 New comment", richText, {
+                    body: single.body,
+                    location: (0, review_1.formatLocation)(single),
+                    context: [authorLink],
+                    target: { label: "Open comment", url: single.html_url },
+                });
             }
-            const reviewMessage = (commentList) => `✅ *Review submitted* \\\#${number}
-      *PR Title:* ${prTitle}
-      *By:* [${senderName}](https://github.com/${senderName})
-      *Status: ${prState}*
-      *Text:* ${reviewText}${commentList ? "\n" + commentList : ""}
-      [View Review](${html_url})
-      [View Pull Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-            message = reviewMessage(comments === null
-                ? (0, review_1.escapeMarkdown)("Inline comments could not be listed, open the review.")
-                : comments ? (0, review_1.formatCommentList)(comments) : "");
-            // Telegram rejects more than 4096 characters; a long review text keeps only the count.
-            if (comments && message.length > MAX_MESSAGE_LENGTH)
-                message = reviewMessage((0, review_1.formatCommentList)(comments, 0));
-            console.debug("Message: ", message);
-            return message;
+            const state = review.state.toLowerCase();
+            const status = (_b = REVIEW_STATUSES[state]) !== null && _b !== void 0 ? _b : "Review submitted";
+            const context = [authorLink];
+            if (comments === null || comments === void 0 ? void 0 : comments.length) {
+                const count = comments.length;
+                context.push(`${count} inline ${count === 1 ? "comment" : "comments"}`);
+            }
+            else if (comments === null) {
+                context.push("Inline comments unavailable");
+            }
+            return render(pr, status, richText, {
+                body: review.body,
+                previews: comments ? inlinePreviews(comments, richText) : [],
+                context,
+                target,
+            });
+        }
         case "dismissed":
-            message = `❎ *Review dismissed* \\\#${number}
-      *PR Title:* ${prTitle}
-      *By:* [${senderName}](https://github.com/${senderName})
-      [View Pull Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-            console.debug("Message: ", message);
-            return message;
-        case "edited":
-            message = `❇️ *Review edited* \\\#${number}
-      *PR Title:* ${prTitle}
-      *By:* [${senderName}](https://github.com/${senderName})
-      *Status: ${prState}*
-      *Text:* ${reviewText}
-      [View Review](${html_url})
-      [View Pull Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-            console.debug("Message: ", message);
-            return message;
+            return render(pr, "Review dismissed", richText, { context: [profile(sender, names)], target });
+        case "edited": {
+            const state = review.state.toLowerCase().replace(/_/g, " ");
+            const label = state.charAt(0).toUpperCase() + state.slice(1);
+            return render(pr, "✏️ Review edited", richText, {
+                body: review.body,
+                context: [profile(sender, names), (0, review_1.escapeMarkdown)(label)],
+                target,
+            });
+        }
         default:
             throw new Error(`Unsupported action: ${action}`);
     }
-};
-// Format the pull request review comment message based on the event type, new pull or review request.
-const formatPullRequestReviewCommentMessage = (payload) => {
-    const { action, pull_request, repository, sender, comment } = payload;
-    const { name, owner } = repository;
-    const { title, number } = pull_request;
-    const { body, html_url } = comment;
-    const prTitle = formatTitle(title);
-    const ownerName = (0, review_1.escapeMarkdown)(owner.login);
-    const repoName = (0, review_1.escapeMarkdown)(name);
-    const senderName = (0, review_1.escapeMarkdown)(sender.login);
-    const commentText = formatBody(body);
-    let message = "";
+}
+function formatPullRequestReviewCommentMessage(payload, richText = true, names = {}) {
+    const { action, pull_request: pr, sender, comment } = payload;
+    const target = { label: "Open comment", url: comment.html_url };
+    const context = [profile(sender, names)];
+    const options = { body: comment.body, location: (0, review_1.formatLocation)(comment), context, target };
     switch (action) {
         case "created":
-            message = `📝 *New comment* \\\#${number}
-      *PR Title:* ${prTitle}
-      *By:* [${senderName}](https://github.com/${senderName})
-      *Text:* ${commentText}
-      [View Comment](${html_url})
-      [View Pull Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-            console.debug("Message: ", message);
-            return message;
-        case "deleted":
-            message = `🗑 *Comment deleted* \\\#${number}
-      *PR Title:* ${prTitle}
-      *By:* [${senderName}](https://github.com/${senderName})
-      [View Pull Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-            console.debug("Message: ", message);
-            return message;
+            return render(pr, comment.in_reply_to_id ? "💬 Reply" : "💬 New comment", richText, options);
         case "edited":
-            message = `✏️ *Comment edited* \\\#${number}
-      *PR Title:* ${prTitle}
-      *By:* [${senderName}](https://github.com/${senderName})
-      *Text:* ${commentText}
-      [View Comment](${html_url})
-      [View Pull Request](https://github.com/${ownerName}/${repoName}/pull/${number})
-      `;
-            console.debug("Message: ", message);
-            return message;
+            return render(pr, "✏️ Comment edited", richText, options);
+        case "deleted":
+            return render(pr, "Comment deleted", richText, { context });
         default:
             throw new Error(`Unsupported action: ${action}`);
     }
-};
-let richText = true;
-// Leaves room under Telegram's 4096 limit for the rest of the message and escaping growth.
-const MAX_BODY_LENGTH = 1500;
-const MAX_MESSAGE_LENGTH = 4000;
-// GitHub titles have no markdown except `code`, so only that is kept as an entity.
-const formatTitle = (text) => {
-    if (!richText)
-        return (0, review_1.escapeMarkdown)(text);
-    return text
-        .split(/(`[^`]+`)/)
-        .map((part) => /^`[^`]+`$/.test(part)
-        ? "`" + part.slice(1, -1).replace(/([\\`])/g, "\\$1") + "`"
-        : (0, review_1.escapeMarkdown)(part))
-        .join("");
-};
-// Converts GitHub markdown (links, bold, code...) to Telegram MarkdownV2.
-const formatBody = (text) => {
-    const clipped = (0, review_1.clip)(text !== null && text !== void 0 ? text : "", MAX_BODY_LENGTH);
-    if (!richText)
-        return (0, review_1.escapeMarkdown)(clipped);
-    return (0, telegramify_markdown_1.default)(clipped, "escape").trim();
-};
-run();
+}
 
 
 /***/ }),
@@ -46085,13 +46083,8 @@ run();
 
 // The inline comments of one review, so a review is one Telegram message instead of 1 + N.
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.formatLocation = exports.formatCommentList = exports.clip = exports.singleComment = exports.escapeMarkdown = exports.MAX_LISTED_COMMENTS = void 0;
-exports.MAX_LISTED_COMMENTS = 5;
-const EXCERPT_LENGTH = 150;
-/*Escape markdown characters based on
-  https://core.telegram.org/bots/api#markdownv2-style
-  ignore pre and code entities as we do not use.
-*/
+exports.formatLocation = exports.clipPath = exports.clip = exports.singleComment = exports.escapeMarkdown = void 0;
+// Escape ordinary MarkdownV2 text. Code spans use their own escaping rules.
 const escapeMarkdown = (text) => {
     return text.replace(/([\\_*\[\]()~`>#+\-=|{}.!])/g, "\\$1");
 };
@@ -46113,29 +46106,12 @@ const clip = (text, length) => {
     return chars.length > length ? chars.slice(0, length).join("") + "…" : text;
 };
 exports.clip = clip;
-// Fences (```suggestion) and HTML comments make poor excerpts, so the first prose line is used.
-const plainLine = (line) => /^\s*(```|<!--)/.test(line)
-    ? ""
-    : line.replace(/^[#>\s]+/, "").replace(/\*\*(\S.*?)\*\*/g, "$1").replace(/~~(\S.*?)~~/g, "$1").replace(/`/g, "").trim();
-// The review comments API has no line numbers, so an entry names the file and links the comment.
-const formatCommentList = (comments, listed = exports.MAX_LISTED_COMMENTS) => {
-    if (comments.length === 0)
-        return "";
-    const lines = comments.slice(0, listed).map((comment) => {
-        var _a, _b;
-        const file = (_a = comment.path.split("/").pop()) !== null && _a !== void 0 ? _a : comment.path;
-        // Plain text: a clipped excerpt can't keep its markdown entities balanced.
-        const firstLine = (_b = comment.body.split("\n").map(plainLine).find((l) => l)) !== null && _b !== void 0 ? _b : "";
-        const excerpt = (0, exports.clip)(firstLine, EXCERPT_LENGTH);
-        return `• [${(0, exports.escapeMarkdown)(file)}](${comment.html_url}) ${(0, exports.escapeMarkdown)(excerpt)}`;
-    });
-    const more = comments.length - lines.length;
-    if (more > 0)
-        lines.push((0, exports.escapeMarkdown)(`…and ${more} more`));
-    return `*Comments \\(${comments.length}\\):*\n${lines.join("\n")}`;
+const clipPath = (path, length) => {
+    const chars = Array.from(path);
+    return chars.length > length ? "…" + chars.slice(chars.length - length + 1).join("") : path;
 };
-exports.formatCommentList = formatCommentList;
-const formatLocation = (comment) => "`" + escapeCode(comment.path) + "`";
+exports.clipPath = clipPath;
+const formatLocation = (comment) => "`" + escapeCode((0, exports.clipPath)(comment.path, 120)) + "`";
 exports.formatLocation = formatLocation;
 
 
@@ -46151,11 +46127,14 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 };
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.retryDelay = void 0;
+exports.isMarkdownParseError = isMarkdownParseError;
+exports.formatTelegramSendError = formatTelegramSendError;
 const axios_1 = __importDefault(__nccwpck_require__(7269));
+const review_1 = __nccwpck_require__(7491);
 const MAX_ATTEMPTS = 5;
-const MAX_WAIT_SECONDS = 60;
 // The calling job has 5 minutes; past this budget a send fails instead of being killed.
 const MAX_TOTAL_WAIT_SECONDS = 120;
+const MAX_ERROR_DESCRIPTION_LENGTH = 240;
 /**
  * Seconds to wait before resending, or undefined when the error is final.
  * A 429 says how long to wait (one message a second per chat, 20 a minute per group);
@@ -46168,39 +46147,55 @@ const retryDelay = (error, attempt) => {
     const status = (_a = error.response) === null || _a === void 0 ? void 0 : _a.status;
     if (status === 429) {
         const after = Number((_d = (_c = (_b = error.response) === null || _b === void 0 ? void 0 : _b.data) === null || _c === void 0 ? void 0 : _c.parameters) === null || _d === void 0 ? void 0 : _d.retry_after);
-        return Math.min((Number.isFinite(after) && after > 0 ? after : 5) + 1, MAX_WAIT_SECONDS);
+        return (Number.isFinite(after) && after > 0 ? after : 5) + 1;
     }
     if (status === undefined || status >= 500)
         return 3 * attempt;
     return undefined;
 };
 exports.retryDelay = retryDelay;
-/**
- * Send a Telegram message on pull request event.
- * @param chatId id of targeted chat gorup or channel.
- * @param message the message to be sent.
- * @param uri telegram api to send request to.
- */
+function isMarkdownParseError(error) {
+    var _a, _b;
+    if (!axios_1.default.isAxiosError(error) || ((_a = error.response) === null || _a === void 0 ? void 0 : _a.status) !== 400)
+        return false;
+    const description = (_b = error.response.data) === null || _b === void 0 ? void 0 : _b.description;
+    return typeof description === "string" && /can't parse entities/i.test(description);
+}
+function formatTelegramSendError(error, botToken) {
+    var _a, _b, _c, _d;
+    const message = `Telegram send failed (${(_b = (_a = error.response) === null || _a === void 0 ? void 0 : _a.status) !== null && _b !== void 0 ? _b : "no response"})`;
+    const description = (_d = (_c = error.response) === null || _c === void 0 ? void 0 : _c.data) === null || _d === void 0 ? void 0 : _d.description;
+    if (typeof description !== "string")
+        return message;
+    // The response can contain input-derived text. Keep it bounded and redact the token before clipping.
+    const redacted = botToken ? description.split(botToken).join("[redacted]") : description;
+    const detail = (0, review_1.clip)(redacted.replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim(), MAX_ERROR_DESCRIPTION_LENGTH);
+    return detail ? `${message}: ${detail}` : message;
+}
 const sendMessage = async (chatId, topicId, message, uri) => {
-    var _a;
+    var _a, _b;
     let waited = 0;
     for (let attempt = 1;; attempt++) {
         try {
-            return await axios_1.default.post(uri, {
+            const response = await axios_1.default.post(uri, {
                 chat_id: chatId,
-                message_thread_id: topicId,
+                ...(topicId ? { message_thread_id: topicId } : {}),
                 text: message,
-                parse_mode: "Markdownv2",
+                parse_mode: "MarkdownV2",
+                link_preview_options: { is_disabled: true },
             }, 
             // A stalled connection would otherwise hang until the job's timeout.
             { timeout: 15000 });
+            if (((_a = response.data) === null || _a === void 0 ? void 0 : _a.ok) !== true)
+                throw new Error("Telegram did not confirm message delivery");
+            return;
         }
         catch (error) {
             const wait = (0, exports.retryDelay)(error, attempt);
             if (wait === undefined || waited + wait > MAX_TOTAL_WAIT_SECONDS)
                 throw error;
             waited += wait;
-            const status = axios_1.default.isAxiosError(error) ? (_a = error.response) === null || _a === void 0 ? void 0 : _a.status : undefined;
+            const status = axios_1.default.isAxiosError(error) ? (_b = error.response) === null || _b === void 0 ? void 0 : _b.status : undefined;
             console.log(`Telegram send failed (${status !== null && status !== void 0 ? status : "network"}), retrying in ${wait}s`);
             await new Promise((resolve) => setTimeout(resolve, wait * 1000));
         }
