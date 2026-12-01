@@ -183,40 +183,39 @@ test("direct subscriptions for ready, sync, review edits and dismissals still re
   ].join("\n"));
 });
 
-test("single comments and thread replies link directly to the comment", () => {
+test("new comments and replies use the same compact layout from either webhook", () => {
   for (const [item, heading] of [
     [comment(1), "New Comment"],
     [comment(2, { in_reply_to_id: 1 }), "Reply"],
   ]) {
-    assert.equal(formatPullRequestReviewMessage(reviewEvent("commented"), [item]), [
+    const expected = [
       `💬 ${heading} · ${prNumber}`,
       boldTitle,
       `*By:* ${aliceLink}`,
       "",
-      "`Tests/HdrTest.kt`",
-      item.body,
-      "",
       `[Comment](${item.html_url})`,
-    ].join("\n"));
+    ].join("\n");
+    assert.equal(formatPullRequestReviewMessage(reviewEvent("commented"), [item]), expected);
+    assert.equal(formatPullRequestReviewCommentMessage({ ...pullRequestEvent("created"), comment: item }), expected);
   }
 });
 
-test("a short reply keeps the follow-up line that explains what changed", () => {
+test("a multiline reply on a draft keeps the header and direct comment link", () => {
   const item = comment(2, { body: "Fixed.\nThe timeout now starts after dispatch.", in_reply_to_id: 1 });
-  const message = formatPullRequestReviewMessage(reviewEvent("commented"), [item]);
-  assert.ok(message.includes("Fixed\\.\nThe timeout now starts after dispatch\\."));
-  assert.ok(message.endsWith(`\n\n[Comment](${item.html_url})`));
+  const event = { ...reviewEvent("commented"), pull_request: { ...pull_request, draft: true } };
+  assert.equal(formatPullRequestReviewMessage(event, [item]), [
+    `💬 Reply · ${prNumber} · Draft`, boldTitle, `*By:* ${aliceLink}`, "", `[Comment](${item.html_url})`,
+  ].join("\n"));
 });
 
-test("standalone comment events keep their headings and valid destinations", () => {
+test("comment edits keep the location, body, and direct link while deletions keep the PR link", () => {
   const item = comment(1);
-  const created = formatPullRequestReviewCommentMessage({ ...pullRequestEvent("created"), comment: item });
   const edited = formatPullRequestReviewCommentMessage({ ...pullRequestEvent("edited"), comment: item });
   const deleted = formatPullRequestReviewCommentMessage({ ...pullRequestEvent("deleted"), comment: item });
-  assert.ok(created.startsWith(`💬 New Comment · ${prNumber}\n${boldTitle}\n`));
-  assert.ok(edited.startsWith(`✏️ Comment Edited · ${prNumber}\n${boldTitle}\n`));
-  assert.ok(edited.includes(`*Edited by:* ${aliceLink}`));
-  assert.ok(edited.endsWith(`\n\n[Comment](${item.html_url})`));
+  assert.equal(edited, [
+    `✏️ Comment Edited · ${prNumber}`, boldTitle, `*Edited by:* ${aliceLink}`, "",
+    "`Tests/HdrTest.kt`", item.body, "", `[Comment](${item.html_url})`,
+  ].join("\n"));
   assert.equal(deleted, [
     `Comment Deleted · ${prNumber}`, boldTitle, `*Deleted by:* ${aliceLink}`,
   ].join("\n"));
@@ -227,7 +226,7 @@ test("a comment on a draft keeps the same layout with the Draft marker in the he
   const event = { ...pullRequestEvent("created", { draft: true }), comment: item };
   assert.equal(formatPullRequestReviewCommentMessage(event), [
     `💬 New Comment · ${prNumber} · Draft`, boldTitle, `*By:* ${aliceLink}`, "",
-    "`Tests/HdrTest.kt`", item.body, "", `[Comment](${item.html_url})`,
+    `[Comment](${item.html_url})`,
   ].join("\n"));
 });
 

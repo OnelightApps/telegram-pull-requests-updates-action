@@ -160,8 +160,6 @@ export function formatPullRequestReviewMessage(
           single.in_reply_to_id ? "💬 Reply" : "💬 New Comment",
           richText,
           {
-            body: single.body,
-            location: formatLocation(single),
             people: [person("By", authorLink)],
             target: { label: "Comment", url: single.html_url },
           },
@@ -213,16 +211,20 @@ export function formatPullRequestReviewCommentMessage(
   const { action, pull_request: pr, sender, comment } = payload;
   const target = { label: "Comment", url: comment.html_url };
   const actor = profile(sender, names);
-  const options = { body: comment.body, location: formatLocation(comment), target };
 
   switch (action) {
     case "created":
       return render(pr, comment.in_reply_to_id ? "💬 Reply" : "💬 New Comment", richText, {
-        ...options,
         people: [person("By", actor)],
+        target,
       });
     case "edited":
-      return render(pr, "✏️ Comment Edited", richText, { ...options, people: [person("Edited by", actor)] });
+      return render(pr, "✏️ Comment Edited", richText, {
+        body: comment.body,
+        location: formatLocation(comment),
+        people: [person("Edited by", actor)],
+        target,
+      });
     case "deleted":
       return render(pr, "Comment Deleted", richText, { people: [person("Deleted by", actor)] });
     default:
