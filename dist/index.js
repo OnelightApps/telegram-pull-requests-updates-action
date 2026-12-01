@@ -45993,10 +45993,16 @@ function formatPullRequestMessage(payload, richText = true, names = {}) {
             const reviewer = "requested_reviewer" in payload ? payload.requested_reviewer : undefined;
             const team = "requested_team" in payload ? payload.requested_team : undefined;
             const recipient = reviewer ? profile(reviewer, names) : (0, review_1.escapeMarkdown)(((_a = team === null || team === void 0 ? void 0 : team.name) === null || _a === void 0 ? void 0 : _a.trim()) || (team === null || team === void 0 ? void 0 : team.slug) || "");
-            const requestPeople = [person("Requested by", actor)];
+            const number = link({ label: `#${pr.number}`, url: pr.html_url });
+            const title = (0, review_1.escapeMarkdown)((0, review_1.clip)(pr.title, MAX_TITLE_LENGTH));
+            const lines = [
+                `👀 Review Requested · ${number}`,
+                `*Title: ${title}*`,
+                person("Requested by", actor),
+            ];
             if (recipient)
-                requestPeople.push(person("Reviewer", recipient));
-            return render(pr, "👀 Review Requested", richText, { people: requestPeople });
+                lines.push(person("Reviewer", recipient));
+            return lines.join("\n");
         }
         case "synchronize":
             return render(pr, "🔄 Updated", richText, {

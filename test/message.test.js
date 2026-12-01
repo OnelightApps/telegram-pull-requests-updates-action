@@ -104,7 +104,7 @@ test("a code-only inline comment keeps its link and the end of a long path", () 
   assert.ok(message.includes("2 inline comments"));
 });
 
-test("a review request names the receiver from the event", () => {
+test("a review request puts the linked PR number beside the status and labels the title", () => {
   const event = pullRequestEvent("review_requested");
   const forUser = formatPullRequestMessage({ ...event, requested_reviewer: reviewer });
   const forTeam = formatPullRequestMessage({
@@ -113,13 +113,13 @@ test("a review request names the receiver from the event", () => {
     requested_team: { slug: "mobile-team" },
   });
   assert.equal(forUser, [
-    "👀 Review Requested", "", boldTitle, `*Requested by:* ${aliceLink}`, `*Reviewer:* ${bobLink}`, "", prNumber,
+    `👀 Review Requested · ${prNumber}`, `*Title: ${title}*`, `*Requested by:* ${aliceLink}`, `*Reviewer:* ${bobLink}`,
   ].join("\n"));
   assert.equal(forTeam, [
-    "👀 Review Requested", "", boldTitle, `*Requested by:* ${aliceLink}`, "*Reviewer:* mobile\\-team", "", prNumber,
+    `👀 Review Requested · ${prNumber}`, `*Title: ${title}*`, `*Requested by:* ${aliceLink}`, "*Reviewer:* mobile\\-team",
   ].join("\n"));
   assert.equal(formatPullRequestMessage(event), [
-    "👀 Review Requested", "", boldTitle, `*Requested by:* ${aliceLink}`, "", prNumber,
+    `👀 Review Requested · ${prNumber}`, `*Title: ${title}*`, `*Requested by:* ${aliceLink}`,
   ].join("\n"));
 });
 
@@ -145,8 +145,8 @@ test("a review request preserves the person's or team's display name", () => {
     ...event,
     requested_team: { slug: "mobile-team", name: "Mobile Team" },
   });
-  assert.ok(person.includes(`*Requested by:* ${aliceLink}\n*Reviewer:* [Bob Example](${reviewer.html_url})\n\n`));
-  assert.ok(team.includes(`*Requested by:* ${aliceLink}\n*Reviewer:* Mobile Team\n\n`));
+  assert.ok(person.endsWith(`*Requested by:* ${aliceLink}\n*Reviewer:* [Bob Example](${reviewer.html_url})`));
+  assert.ok(team.endsWith(`*Requested by:* ${aliceLink}\n*Reviewer:* Mobile Team`));
 });
 
 test("a long PR description keeps one short prose excerpt and the PR link", () => {
