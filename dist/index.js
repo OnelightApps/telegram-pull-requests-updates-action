@@ -45773,9 +45773,8 @@ const send_message_1 = __importStar(__nccwpck_require__(717));
 const axios_1 = __importDefault(__nccwpck_require__(7269));
 const message_1 = __nccwpck_require__(9568);
 async function run() {
-    var _a, _b;
+    const botToken = core.getInput("bot_token");
     try {
-        const botToken = core.getInput("bot_token");
         const chatId = core.getInput("chat_id");
         const topicId = core.getInput("topic_id");
         if (!botToken || !chatId) {
@@ -45811,9 +45810,8 @@ async function run() {
         core.setOutput("Finshed time", new Date().toTimeString());
     }
     catch (error) {
-        // Axios errors include the request URL and body. Report the outcome without those fields.
         if (axios_1.default.isAxiosError(error)) {
-            core.setFailed(`Telegram send failed (${(_b = (_a = error.response) === null || _a === void 0 ? void 0 : _a.status) !== null && _b !== void 0 ? _b : "no response"})`);
+            core.setFailed((0, send_message_1.formatTelegramSendError)(error, botToken));
         }
         else {
             core.setFailed(error instanceof Error ? error.message : "PR notification failed");
@@ -45906,7 +45904,7 @@ const review_1 = __nccwpck_require__(7491);
 const MAX_TITLE_LENGTH = 256;
 const MAX_EXCERPT_LENGTH = 440;
 const MAX_EXCERPT_LINES = 5;
-const MAX_INLINE_PREVIEWS = 2;
+const MAX_INLINE_PREVIEWS = 5;
 const MAX_INLINE_EXCERPT_LENGTH = 120;
 const REVIEW_STATUSES = {
     approved: "✅ Approved",
@@ -45963,17 +45961,11 @@ function excerpt(text, richText, length = MAX_EXCERPT_LENGTH, lineCount = MAX_EX
     return richText ? (0, telegramify_markdown_1.default)(preview, "escape").trim() : (0, review_1.escapeMarkdown)(preview);
 }
 function inlinePreviews(comments, richText) {
-    const previews = [];
-    for (const comment of comments) {
+    return comments.slice(0, MAX_INLINE_PREVIEWS).map((comment) => {
         const summary = excerpt(comment.body, richText, MAX_INLINE_EXCERPT_LENGTH, 1);
-        if (!summary)
-            continue;
-        const file = (0, review_1.clip)(comment.path.split("/").slice(-2).join("/"), 80);
-        previews.push(`• ${link({ label: file, url: comment.html_url })} · ${summary}`);
-        if (previews.length >= MAX_INLINE_PREVIEWS)
-            break;
-    }
-    return previews;
+        const file = (0, review_1.clipPath)(comment.path.split("/").slice(-2).join("/"), 80);
+        return `• ${link({ label: file, url: comment.html_url })}${summary ? ` · ${summary}` : ""}`;
+    });
 }
 function render(pr, status, richText, options = {}) {
     var _a, _b;
@@ -46039,6 +46031,9 @@ function formatPullRequestReviewMessage(payload, comments, richText = true, name
                 const count = comments.length;
                 context.push(`${count} inline ${count === 1 ? "comment" : "comments"}`);
             }
+            else if (comments === null) {
+                context.push("Inline comments unavailable");
+            }
             return render(pr, status, richText, {
                 body: review.body,
                 previews: comments ? inlinePreviews(comments, richText) : [],
@@ -46088,11 +46083,8 @@ function formatPullRequestReviewCommentMessage(payload, richText = true, names =
 
 // The inline comments of one review, so a review is one Telegram message instead of 1 + N.
 Object.defineProperty(exports, "__esModule", ({ value: true }));
-exports.formatLocation = exports.clip = exports.singleComment = exports.escapeMarkdown = void 0;
-/*Escape markdown characters based on
-  https://core.telegram.org/bots/api#markdownv2-style
-  ignore pre and code entities as we do not use.
-*/
+exports.formatLocation = exports.clipPath = exports.clip = exports.singleComment = exports.escapeMarkdown = void 0;
+// Escape ordinary MarkdownV2 text. Code spans use their own escaping rules.
 const escapeMarkdown = (text) => {
     return text.replace(/([\\_*\[\]()~`>#+\-=|{}.!])/g, "\\$1");
 };
@@ -46114,7 +46106,12 @@ const clip = (text, length) => {
     return chars.length > length ? chars.slice(0, length).join("") + "…" : text;
 };
 exports.clip = clip;
-const formatLocation = (comment) => "`" + escapeCode((0, exports.clip)(comment.path, 120)) + "`";
+const clipPath = (path, length) => {
+    const chars = Array.from(path);
+    return chars.length > length ? "…" + chars.slice(chars.length - length + 1).join("") : path;
+};
+exports.clipPath = clipPath;
+const formatLocation = (comment) => "`" + escapeCode((0, exports.clipPath)(comment.path, 120)) + "`";
 exports.formatLocation = formatLocation;
 
 
@@ -46131,10 +46128,13 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", ({ value: true }));
 exports.retryDelay = void 0;
 exports.isMarkdownParseError = isMarkdownParseError;
+exports.formatTelegramSendError = formatTelegramSendError;
 const axios_1 = __importDefault(__nccwpck_require__(7269));
+const review_1 = __nccwpck_require__(7491);
 const MAX_ATTEMPTS = 5;
 // The calling job has 5 minutes; past this budget a send fails instead of being killed.
 const MAX_TOTAL_WAIT_SECONDS = 120;
+const MAX_ERROR_DESCRIPTION_LENGTH = 240;
 /**
  * Seconds to wait before resending, or undefined when the error is final.
  * A 429 says how long to wait (one message a second per chat, 20 a minute per group);
@@ -46161,6 +46161,17 @@ function isMarkdownParseError(error) {
     const description = (_b = error.response.data) === null || _b === void 0 ? void 0 : _b.description;
     return typeof description === "string" && /can't parse entities/i.test(description);
 }
+function formatTelegramSendError(error, botToken) {
+    var _a, _b, _c, _d;
+    const message = `Telegram send failed (${(_b = (_a = error.response) === null || _a === void 0 ? void 0 : _a.status) !== null && _b !== void 0 ? _b : "no response"})`;
+    const description = (_d = (_c = error.response) === null || _c === void 0 ? void 0 : _c.data) === null || _d === void 0 ? void 0 : _d.description;
+    if (typeof description !== "string")
+        return message;
+    // The response can contain input-derived text. Keep it bounded and redact the token before clipping.
+    const redacted = botToken ? description.split(botToken).join("[redacted]") : description;
+    const detail = (0, review_1.clip)(redacted.replace(/[\x00-\x1f\x7f-\x9f\s]+/g, " ").trim(), MAX_ERROR_DESCRIPTION_LENGTH);
+    return detail ? `${message}: ${detail}` : message;
+}
 const sendMessage = async (chatId, topicId, message, uri) => {
     var _a, _b;
     let waited = 0;
@@ -46168,7 +46179,7 @@ const sendMessage = async (chatId, topicId, message, uri) => {
         try {
             const response = await axios_1.default.post(uri, {
                 chat_id: chatId,
-                message_thread_id: topicId,
+                ...(topicId ? { message_thread_id: topicId } : {}),
                 text: message,
                 parse_mode: "MarkdownV2",
                 link_preview_options: { is_disabled: true },

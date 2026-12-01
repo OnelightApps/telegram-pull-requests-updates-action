@@ -4,13 +4,13 @@ import type {
   PullRequestReviewEvent,
 } from "@octokit/webhooks-types";
 import telegramifyMarkdown from "telegramify-markdown";
-import { clip, escapeMarkdown, formatLocation, singleComment } from "./review";
+import { clip, clipPath, escapeMarkdown, formatLocation, singleComment } from "./review";
 import type { ReviewComment } from "./review";
 
 const MAX_TITLE_LENGTH = 256;
 const MAX_EXCERPT_LENGTH = 440;
 const MAX_EXCERPT_LINES = 5;
-const MAX_INLINE_PREVIEWS = 2;
+const MAX_INLINE_PREVIEWS = 5;
 const MAX_INLINE_EXCERPT_LENGTH = 120;
 const REVIEW_STATUSES: Record<string, string | undefined> = {
   approved: "✅ Approved",
@@ -78,15 +78,11 @@ function excerpt(
 }
 
 function inlinePreviews(comments: ReviewComment[], richText: boolean): string[] {
-  const previews: string[] = [];
-  for (const comment of comments) {
+  return comments.slice(0, MAX_INLINE_PREVIEWS).map((comment) => {
     const summary = excerpt(comment.body, richText, MAX_INLINE_EXCERPT_LENGTH, 1);
-    if (!summary) continue;
-    const file = clip(comment.path.split("/").slice(-2).join("/"), 80);
-    previews.push(`• ${link({ label: file, url: comment.html_url })} · ${summary}`);
-    if (previews.length >= MAX_INLINE_PREVIEWS) break;
-  }
-  return previews;
+    const file = clipPath(comment.path.split("/").slice(-2).join("/"), 80);
+    return `• ${link({ label: file, url: comment.html_url })}${summary ? ` · ${summary}` : ""}`;
+  });
 }
 
 function render(
@@ -178,6 +174,8 @@ export function formatPullRequestReviewMessage(
       if (comments?.length) {
         const count = comments.length;
         context.push(`${count} inline ${count === 1 ? "comment" : "comments"}`);
+      } else if (comments === null) {
+        context.push("Inline comments unavailable");
       }
       return render(pr, status, richText, {
         body: review.body,

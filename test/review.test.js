@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { singleComment, escapeMarkdown, clip } = require("../lib/review");
-const { isMarkdownParseError, retryDelay } = require("../lib/send_message");
+const { singleComment, escapeMarkdown, clip, formatLocation } = require("../lib/review");
+const { formatTelegramSendError, isMarkdownParseError, retryDelay } = require("../lib/send_message");
 
 const comment = (n, extra = {}) => ({ body: `**Finding** ${n}.\nDetails`, path: "Sources/A.swift", html_url: `https://x/c${n}`, ...extra });
 
@@ -24,6 +24,13 @@ test("escaping and clipping keep MarkdownV2 valid", () => {
   assert.strictEqual(clip("ab😀", 2), "ab…");
 });
 
+test("long comment locations keep the filename and escape code characters", () => {
+  const suffix = "😀/Export/HDR`Exporter.swift";
+  const visiblePath = "…" + "a".repeat(119 - Array.from(suffix).length) + suffix;
+  assert.strictEqual(formatLocation(comment(1, { path: "a".repeat(140) + suffix })),
+    "`" + visiblePath.replace("`", "\\`") + "`");
+});
+
 const axiosError = (status, data) => ({ isAxiosError: true, response: status && { status, data } });
 
 test("429 waits as Telegram asks, other client errors are final", () => {
@@ -41,4 +48,15 @@ test("escaped fallback is for explicit Markdown parse errors", () => {
   assert.equal(isMarkdownParseError(axiosError(400, { description: "Bad Request: can't parse entities" })), true);
   assert.equal(isMarkdownParseError(axiosError(400, { description: "Bad Request: message thread not found" })), false);
   assert.equal(isMarkdownParseError(axiosError(403, { description: "can't parse entities" })), false);
+});
+
+test("Telegram failures report the API reason without printing the request or token", () => {
+  const token = "123:fake-token";
+  const error = axiosError(400, { description: `Bad Request: message thread not found\r\n${token}` });
+  error.config = { url: `https://api.telegram.org/bot${token}/sendMessage` };
+  assert.strictEqual(formatTelegramSendError(error, token),
+    "Telegram send failed (400): Bad Request: message thread not found [redacted]");
+  assert.strictEqual(formatTelegramSendError(axiosError(400, { description: {} }), token),
+    "Telegram send failed (400)");
+  assert.strictEqual(formatTelegramSendError(axiosError(undefined), token), "Telegram send failed (no response)");
 });

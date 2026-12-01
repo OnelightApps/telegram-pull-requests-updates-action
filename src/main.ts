@@ -1,6 +1,6 @@
 import * as core from "@actions/core";
 import * as github from "@actions/github";
-import sendMessage, { isMarkdownParseError } from "./send_message";
+import sendMessage, { formatTelegramSendError, isMarkdownParseError } from "./send_message";
 import type { PullRequestEvent, PullRequestReviewEvent, PullRequestReviewCommentEvent } from "@octokit/webhooks-types";
 import axios from "axios";
 import type { ReviewComment } from "./review";
@@ -12,8 +12,8 @@ import {
 } from "./message";
 
 async function run(): Promise<void> {
+  const botToken = core.getInput("bot_token");
   try {
-    const botToken = core.getInput("bot_token");
     const chatId = core.getInput("chat_id");
     const topicId = core.getInput("topic_id");
 
@@ -53,9 +53,8 @@ async function run(): Promise<void> {
     core.debug(`Message sent!`);
     core.setOutput("Finshed time", new Date().toTimeString());
   } catch (error) {
-    // Axios errors include the request URL and body. Report the outcome without those fields.
-    if (axios.isAxiosError(error)) {
-      core.setFailed(`Telegram send failed (${error.response?.status ?? "no response"})`);
+    if (axios.isAxiosError<{ description?: unknown }>(error)) {
+      core.setFailed(formatTelegramSendError(error, botToken));
     } else {
       core.setFailed(error instanceof Error ? error.message : "PR notification failed");
     }

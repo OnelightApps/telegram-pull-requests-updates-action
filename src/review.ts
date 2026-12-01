@@ -7,10 +7,7 @@ export interface ReviewComment {
   in_reply_to_id?: number;
 }
 
-/*Escape markdown characters based on
-  https://core.telegram.org/bots/api#markdownv2-style
-  ignore pre and code entities as we do not use.
-*/
+// Escape ordinary MarkdownV2 text. Code spans use their own escaping rules.
 export const escapeMarkdown = (text: string): string => {
   return text.replace(/([\\_*\[\]()~`>#+\-=|{}.!])/g, "\\$1");
 };
@@ -34,4 +31,9 @@ export const clip = (text: string, length: number): string => {
   return chars.length > length ? chars.slice(0, length).join("") + "…" : text;
 };
 
-export const formatLocation = (comment: ReviewComment): string => "`" + escapeCode(clip(comment.path, 120)) + "`";
+export const clipPath = (path: string, length: number): string => {
+  const chars = Array.from(path);
+  return chars.length > length ? "…" + chars.slice(chars.length - length + 1).join("") : path;
+};
+
+export const formatLocation = (comment: ReviewComment): string => "`" + escapeCode(clipPath(comment.path, 120)) + "`";

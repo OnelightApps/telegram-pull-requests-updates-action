@@ -48,10 +48,12 @@ When GitHub requests a review, the message names the person or team in that even
 
 Messages show the outcome first. PR numbers link to the PR, and GitHub usernames link to
 their profiles. Display names come from the optional `user-names` input (`vars.CI_USER_NAMES`),
-then from the webhook, with the login as a fallback. Review and comment messages link directly\nto the discussion. Telegram link
-previews are disabled. A review is sent as one message with a short excerpt of the
-review, up to two inline comment previews, and the comment count when available. Every inline
-comment also fires `pull_request_review_comment` `created`. That event skips its own message
+then from the webhook, with the login as a fallback. Review and comment messages link directly
+to the discussion. Telegram link previews are disabled. A review is sent as one message with
+a short excerpt of the review, up to five linked inline comments, and the comment count when
+available. If the lookup fails after retries, the message reports that the inline comments are
+unavailable and links to the review. Every inline comment also fires
+`pull_request_review_comment` `created`. That event skips its own message
 when the review covers it. A thread reply or a single comment is a
 review with no text and one comment, and is sent as that comment. Reading the comments uses
 `github_token` (default `github.token`, needs `pull-requests: read`). Without that access each

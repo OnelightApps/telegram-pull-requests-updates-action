@@ -62,25 +62,43 @@ test("approval uses the recorded review author", () => {
   assert.ok(formatPullRequestReviewMessage(event, []).endsWith(`${bobLink} · [Open review](${url}#pullrequestreview-10)`));
 });
 
-test("a changes request shows context, two inline previews and a direct review link", () => {
+test("a changes request shows context, five inline previews and a direct review link", () => {
   const body = "Please fix the dispatch order.\n\nAdd a regression test for the timing.";
   const comments = Array.from({ length: 26 }, (_, i) => comment(i + 1));
   assert.equal(formatPullRequestReviewMessage(reviewEvent("changes_requested", body), comments), [
     `*⚠️ Changes requested* · ${prNumber}`, title, "",
     "Please fix the dispatch order\\.\nAdd a regression test for the timing\\.",
     `• [Tests/HdrTest\\.kt](${url}#discussion_r1) · Finding 1`,
-    `• [Tests/HdrTest\\.kt](${url}#discussion_r2) · Finding 2`, "",
+    `• [Tests/HdrTest\\.kt](${url}#discussion_r2) · Finding 2`,
+    `• [Tests/HdrTest\\.kt](${url}#discussion_r3) · Finding 3`,
+    `• [Tests/HdrTest\\.kt](${url}#discussion_r4) · Finding 4`,
+    `• [Tests/HdrTest\\.kt](${url}#discussion_r5) · Finding 5`, "",
     `${aliceLink} · 26 inline comments · [Open review](${url}#pullrequestreview-10)`,
   ].join("\n"));
 });
 
-test("a missing comment list keeps the review outcome and link", () => {
-  const expected = [
-    `*⚠️ Changes requested* · ${prNumber}`, title, `${aliceLink} · [Open review](${url}#pullrequestreview-10)`,
-  ].join("\n");
-  for (const comments of [undefined, null]) {
-    assert.equal(formatPullRequestReviewMessage(reviewEvent("changes_requested"), comments), expected);
+test("a failed inline lookup shows a notice while an empty or skipped lookup keeps the review compact", () => {
+  const event = reviewEvent("changes_requested");
+  const openReview = `[Open review](${url}#pullrequestreview-10)`;
+  const header = [`*⚠️ Changes requested* · ${prNumber}`, title];
+  assert.equal(formatPullRequestReviewMessage(event, null), [
+    ...header, `${aliceLink} · Inline comments unavailable · ${openReview}`,
+  ].join("\n"));
+  for (const comments of [undefined, []]) {
+    assert.equal(formatPullRequestReviewMessage(event, comments), [
+      ...header, `${aliceLink} · ${openReview}`,
+    ].join("\n"));
   }
+});
+
+test("a code-only inline comment keeps its link and the end of a long path", () => {
+  const item = comment(1, {
+    body: "```swift\nlet value = 42\n```",
+    path: `${"a".repeat(150)}/HDRExporter.swift`,
+  });
+  const message = formatPullRequestReviewMessage(reviewEvent("changes_requested"), [item, comment(2)]);
+  assert.ok(message.includes(`• […${"a".repeat(61)}/HDRExporter\\.swift](${item.html_url})\n`));
+  assert.ok(message.includes("2 inline comments"));
 });
 
 test("a review request names the receiver from the event", () => {
@@ -218,6 +236,12 @@ test("Telegram requests disable link previews and keep the forum topic", async (
     parse_mode: "MarkdownV2",
     link_preview_options: { is_disabled: true },
   });
+});
+
+test("Telegram requests without a topic omit the thread ID", async (t) => {
+  const post = t.mock.method(axios, "post", async () => ({ data: { ok: true } }));
+  await sendMessage("-1001", "", "test message", "https://example.test/sendMessage");
+  assert.equal(Object.hasOwn(post.mock.calls[0].arguments[1], "message_thread_id"), false);
 });
 
 test("HTTP 200 without Telegram delivery confirmation is a failure", async (t) => {
