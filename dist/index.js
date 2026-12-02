@@ -45923,12 +45923,13 @@ function profile(user, names) {
     const label = (0, review_1.clip)((preferred || ((_a = user.name) === null || _a === void 0 ? void 0 : _a.trim()) || user.login).replace(/\s+/g, " "), 100);
     return user.html_url ? link({ label, url: user.html_url }) : (0, review_1.escapeMarkdown)(label);
 }
-// Telegram can't nest code inside bold, so code spans sit between the bold parts.
-function formatTitle(text, richText) {
-    const title = (0, review_1.clip)(text, MAX_TITLE_LENGTH);
+// GitHub's "#4 Title" style. Telegram can't nest code inside bold, so code spans sit between the bold parts.
+function formatTitle(pr, richText) {
+    const number = link({ label: `#${pr.number}`, url: pr.html_url });
+    const title = (0, review_1.clip)(pr.title, MAX_TITLE_LENGTH);
     if (!richText)
-        return `*Title: ${(0, review_1.escapeMarkdown)(title)}*`;
-    return `Title: ${title}`.split(/(`[^`]+`)/).filter(Boolean).map((part) => /^`[^`]+`$/.test(part)
+        return `${number} *${(0, review_1.escapeMarkdown)(title)}*`;
+    return `${number} ` + title.split(/(`[^`]+`)/).filter(Boolean).map((part) => /^`[^`]+`$/.test(part)
         ? "`" + part.slice(1, -1).replace(/([\\`])/g, "\\$1") + "`"
         : `*${(0, review_1.escapeMarkdown)(part)}*`).join("");
 }
@@ -45976,9 +45977,8 @@ function inlinePreviews(comments, richText) {
 }
 function render(pr, status, richText, options) {
     var _a;
-    const number = link({ label: `#${pr.number}`, url: pr.html_url });
-    const header = `${(0, review_1.escapeMarkdown)(status)} · ${number}${pr.draft ? " · Draft" : ""}`;
-    const lines = [header, formatTitle(pr.title, richText), ...options.people];
+    const header = `${(0, review_1.escapeMarkdown)(status)}${pr.draft ? " · Draft" : ""}`;
+    const lines = [header, formatTitle(pr, richText), ...options.people];
     const details = [
         options.location, excerpt(options.body, richText), ...((_a = options.previews) !== null && _a !== void 0 ? _a : []), options.context,
     ].filter(Boolean).join("\n");
