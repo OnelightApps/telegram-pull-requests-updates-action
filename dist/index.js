@@ -45925,11 +45925,11 @@ function profile(user, names) {
 }
 // GitHub's "#4 Title" style. Telegram can't nest code inside bold, so code spans sit between the bold parts.
 function formatTitle(pr, richText) {
-    const number = link({ label: `#${pr.number}`, url: pr.html_url });
+    const prefix = link({ label: `#${pr.number}`, url: pr.html_url }) + (pr.draft ? " · _Draft_ ·" : "");
     const title = (0, review_1.clip)(pr.title, MAX_TITLE_LENGTH);
     if (!richText)
-        return `${number} *${(0, review_1.escapeMarkdown)(title)}*`;
-    return `${number} ` + title.split(/(`[^`]+`)/).filter(Boolean).map((part) => /^`[^`]+`$/.test(part)
+        return `${prefix} *${(0, review_1.escapeMarkdown)(title)}*`;
+    return `${prefix} ` + title.split(/(`[^`]+`)/).filter(Boolean).map((part) => /^`[^`]+`$/.test(part)
         ? "`" + part.slice(1, -1).replace(/([\\`])/g, "\\$1") + "`"
         : `*${(0, review_1.escapeMarkdown)(part)}*`).join("");
 }
@@ -45977,8 +45977,7 @@ function inlinePreviews(comments, richText) {
 }
 function render(pr, status, richText, options) {
     var _a;
-    const header = `${(0, review_1.escapeMarkdown)(status)}${pr.draft ? " · Draft" : ""}`;
-    const lines = [header, formatTitle(pr, richText), ...options.people];
+    const lines = [(0, review_1.escapeMarkdown)(status), formatTitle(pr, richText), ...options.people];
     const details = [
         options.location, excerpt(options.body, richText), ...((_a = options.previews) !== null && _a !== void 0 ? _a : []), options.context,
     ].filter(Boolean).join("\n");

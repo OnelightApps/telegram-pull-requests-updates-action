@@ -38,10 +38,10 @@ function profile(user: GitHubUser, names: UserNames): string {
 
 // GitHub's "#4 Title" style. Telegram can't nest code inside bold, so code spans sit between the bold parts.
 function formatTitle(pr: PullRequest, richText: boolean): string {
-  const number = link({ label: `#${pr.number}`, url: pr.html_url });
+  const prefix = link({ label: `#${pr.number}`, url: pr.html_url }) + (pr.draft ? " · _Draft_ ·" : "");
   const title = clip(pr.title, MAX_TITLE_LENGTH);
-  if (!richText) return `${number} *${escapeMarkdown(title)}*`;
-  return `${number} ` + title.split(/(`[^`]+`)/).filter(Boolean).map((part) =>
+  if (!richText) return `${prefix} *${escapeMarkdown(title)}*`;
+  return `${prefix} ` + title.split(/(`[^`]+`)/).filter(Boolean).map((part) =>
     /^`[^`]+`$/.test(part)
       ? "`" + part.slice(1, -1).replace(/([\\`])/g, "\\$1") + "`"
       : `*${escapeMarkdown(part)}*`
@@ -108,8 +108,7 @@ function render(
     target?: Link;
   },
 ): string {
-  const header = `${escapeMarkdown(status)}${pr.draft ? " · Draft" : ""}`;
-  const lines = [header, formatTitle(pr, richText), ...options.people];
+  const lines = [escapeMarkdown(status), formatTitle(pr, richText), ...options.people];
   const details = [
     options.location, excerpt(options.body, richText), ...(options.previews ?? []), options.context,
   ].filter(Boolean).join("\n");

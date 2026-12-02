@@ -206,7 +206,7 @@ test("a reply on a draft keeps two excerpt lines and the direct comment link", (
   const item = comment(2, { body: "Fixed.\nThe timeout now starts after dispatch.\nThird line.", in_reply_to_id: 1 });
   const event = { ...reviewEvent("commented"), pull_request: { ...pull_request, draft: true } };
   assert.equal(formatPullRequestReviewMessage(event, [item]), [
-    `💬 Reply · Draft`, boldTitle, `*By:* ${aliceLink}`, "",
+    `💬 Reply`, `${prNumber} · _Draft_ · *${title}*`, `*By:* ${aliceLink}`, "",
     "Fixed\\.", "The timeout now starts after dispatch\\.", "", `[Comment](${item.html_url})`,
   ].join("\n"));
 });
@@ -224,11 +224,11 @@ test("comment edits keep the location, body, and direct link while deletions kee
   ].join("\n"));
 });
 
-test("a comment on a draft keeps the same layout with the Draft marker in the header", () => {
+test("a comment on a draft keeps the same layout with Draft between the number and the title", () => {
   const item = comment(1);
   const event = { ...pullRequestEvent("created", { draft: true }), comment: item };
   assert.equal(formatPullRequestReviewCommentMessage(event), [
-    `💬 New Comment · Draft`, boldTitle, `*By:* ${aliceLink}`, "",
+    `💬 New Comment`, `${prNumber} · _Draft_ · *${title}*`, `*By:* ${aliceLink}`, "",
     item.body, "", `[Comment](${item.html_url})`,
   ].join("\n"));
 });
