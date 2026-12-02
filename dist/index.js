@@ -45923,6 +45923,18 @@ function profile(user, names) {
     const label = (0, review_1.clip)((preferred || ((_a = user.name) === null || _a === void 0 ? void 0 : _a.trim()) || user.login).replace(/\s+/g, " "), 100);
     return user.html_url ? link({ label, url: user.html_url }) : (0, review_1.escapeMarkdown)(label);
 }
+// Telegram can't nest code inside bold, so code spans sit between the bold parts.
+function formatTitle(text, richText) {
+    const title = (0, review_1.clip)(text, MAX_TITLE_LENGTH);
+    if (!richText)
+        return `*Title: ${(0, review_1.escapeMarkdown)(title)}*`;
+    return `Title: ${title}`.split(/(`[^`]+`)/).filter(Boolean).map((part) => /^`[^`]+`$/.test(part)
+        ? "`" + part.slice(1, -1).replace(/([\\`])/g, "\\$1") + "`"
+        : `*${(0, review_1.escapeMarkdown)(part)}*`).join("");
+}
+function commentPreview(body, richText) {
+    return [excerpt(body, richText, MAX_INLINE_EXCERPT_LENGTH, 2)];
+}
 function person(label, value) {
     return `*${(0, review_1.escapeMarkdown)(label)}:* ${value}`;
 }
@@ -45965,9 +45977,8 @@ function inlinePreviews(comments, richText) {
 function render(pr, status, richText, options) {
     var _a;
     const number = link({ label: `#${pr.number}`, url: pr.html_url });
-    const title = (0, review_1.escapeMarkdown)((0, review_1.clip)(pr.title, MAX_TITLE_LENGTH));
     const header = `${(0, review_1.escapeMarkdown)(status)} · ${number}${pr.draft ? " · Draft" : ""}`;
-    const lines = [header, `*Title: ${title}*`, ...options.people];
+    const lines = [header, formatTitle(pr.title, richText), ...options.people];
     const details = [
         options.location, excerpt(options.body, richText), ...((_a = options.previews) !== null && _a !== void 0 ? _a : []), options.context,
     ].filter(Boolean).join("\n");
@@ -46022,6 +46033,7 @@ function formatPullRequestReviewMessage(payload, comments, richText = true, name
             if (single) {
                 return render(pr, single.in_reply_to_id ? "💬 Reply" : "💬 New Comment", richText, {
                     people: [person("By", authorLink)],
+                    previews: commentPreview(single.body, richText),
                     target: { label: "Comment", url: single.html_url },
                 });
             }
@@ -46070,6 +46082,7 @@ function formatPullRequestReviewCommentMessage(payload, richText = true, names =
         case "created":
             return render(pr, comment.in_reply_to_id ? "💬 Reply" : "💬 New Comment", richText, {
                 people: [person("By", actor)],
+                previews: commentPreview(comment.body, richText),
                 target,
             });
         case "edited":

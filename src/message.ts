@@ -36,6 +36,21 @@ function profile(user: GitHubUser, names: UserNames): string {
   return user.html_url ? link({ label, url: user.html_url }) : escapeMarkdown(label);
 }
 
+// Telegram can't nest code inside bold, so code spans sit between the bold parts.
+function formatTitle(text: string, richText: boolean): string {
+  const title = clip(text, MAX_TITLE_LENGTH);
+  if (!richText) return `*Title: ${escapeMarkdown(title)}*`;
+  return `Title: ${title}`.split(/(`[^`]+`)/).filter(Boolean).map((part) =>
+    /^`[^`]+`$/.test(part)
+      ? "`" + part.slice(1, -1).replace(/([\\`])/g, "\\$1") + "`"
+      : `*${escapeMarkdown(part)}*`
+  ).join("");
+}
+
+function commentPreview(body: string, richText: boolean): string[] {
+  return [excerpt(body, richText, MAX_INLINE_EXCERPT_LENGTH, 2)];
+}
+
 function person(label: string, value: string): string {
   return `*${escapeMarkdown(label)}:* ${value}`;
 }
@@ -93,9 +108,8 @@ function render(
   },
 ): string {
   const number = link({ label: `#${pr.number}`, url: pr.html_url });
-  const title = escapeMarkdown(clip(pr.title, MAX_TITLE_LENGTH));
   const header = `${escapeMarkdown(status)} · ${number}${pr.draft ? " · Draft" : ""}`;
-  const lines = [header, `*Title: ${title}*`, ...options.people];
+  const lines = [header, formatTitle(pr.title, richText), ...options.people];
   const details = [
     options.location, excerpt(options.body, richText), ...(options.previews ?? []), options.context,
   ].filter(Boolean).join("\n");
@@ -161,6 +175,7 @@ export function formatPullRequestReviewMessage(
           richText,
           {
             people: [person("By", authorLink)],
+            previews: commentPreview(single.body, richText),
             target: { label: "Comment", url: single.html_url },
           },
         );
@@ -216,6 +231,7 @@ export function formatPullRequestReviewCommentMessage(
     case "created":
       return render(pr, comment.in_reply_to_id ? "💬 Reply" : "💬 New Comment", richText, {
         people: [person("By", actor)],
+        previews: commentPreview(comment.body, richText),
         target,
       });
     case "edited":

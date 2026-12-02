@@ -183,7 +183,7 @@ test("direct subscriptions for ready, sync, review edits and dismissals still re
   ].join("\n"));
 });
 
-test("new comments and replies use the same compact layout from either webhook", () => {
+test("new comments and replies show a short excerpt from either webhook", () => {
   for (const [item, heading] of [
     [comment(1), "New Comment"],
     [comment(2, { in_reply_to_id: 1 }), "Reply"],
@@ -193,6 +193,8 @@ test("new comments and replies use the same compact layout from either webhook",
       boldTitle,
       `*By:* ${aliceLink}`,
       "",
+      item.body,
+      "",
       `[Comment](${item.html_url})`,
     ].join("\n");
     assert.equal(formatPullRequestReviewMessage(reviewEvent("commented"), [item]), expected);
@@ -200,11 +202,12 @@ test("new comments and replies use the same compact layout from either webhook",
   }
 });
 
-test("a multiline reply on a draft keeps the header and direct comment link", () => {
-  const item = comment(2, { body: "Fixed.\nThe timeout now starts after dispatch.", in_reply_to_id: 1 });
+test("a reply on a draft keeps two excerpt lines and the direct comment link", () => {
+  const item = comment(2, { body: "Fixed.\nThe timeout now starts after dispatch.\nThird line.", in_reply_to_id: 1 });
   const event = { ...reviewEvent("commented"), pull_request: { ...pull_request, draft: true } };
   assert.equal(formatPullRequestReviewMessage(event, [item]), [
-    `💬 Reply · ${prNumber} · Draft`, boldTitle, `*By:* ${aliceLink}`, "", `[Comment](${item.html_url})`,
+    `💬 Reply · ${prNumber} · Draft`, boldTitle, `*By:* ${aliceLink}`, "",
+    "Fixed\\.", "The timeout now starts after dispatch\\.", "", `[Comment](${item.html_url})`,
   ].join("\n"));
 });
 
@@ -226,7 +229,7 @@ test("a comment on a draft keeps the same layout with the Draft marker in the he
   const event = { ...pullRequestEvent("created", { draft: true }), comment: item };
   assert.equal(formatPullRequestReviewCommentMessage(event), [
     `💬 New Comment · ${prNumber} · Draft`, boldTitle, `*By:* ${aliceLink}`, "",
-    `[Comment](${item.html_url})`,
+    item.body, "", `[Comment](${item.html_url})`,
   ].join("\n"));
 });
 
@@ -243,7 +246,7 @@ test("escaped fallback keeps the primary link and safely formats special charact
     "",
     "Use \\*\\*fallback\\*\\* if needed\\.",
   ].join("\n"));
-  assert.ok(formatPullRequestMessage(event).includes("\n*Title: Fix \\`A\\_B\\` \\[alpha\\]*\n"));
+  assert.ok(formatPullRequestMessage(event).includes("\n*Title: Fix *`A_B`* \\[alpha\\]*\n"));
 });
 
 test("Telegram requests disable link previews and keep the forum topic", async (t) => {
