@@ -14,12 +14,12 @@ const MAX_INLINE_PREVIEWS = 5;
 const MAX_INLINE_EXCERPT_LENGTH = 120;
 const REVIEW_STATUSES: Record<string, string | undefined> = {
   approved: "✅ Approved",
-  changes_requested: "⚠️ Changes requested",
-  commented: "💬 Review comments",
-  dismissed: "Review dismissed",
+  changes_requested: "⚠️ Changes Requested",
+  commented: "💬 Review Comments",
+  dismissed: "Review Dismissed",
 };
 
-type PullRequest = { number: number; title: string; html_url: string };
+type PullRequest = { number: number; title: string; html_url: string; draft?: boolean };
 type GitHubUser = { id?: number; login: string; name?: string | null; html_url?: string };
 export type UserNames = Record<string, unknown>;
 type Link = { label: string; url: string };
@@ -36,14 +36,24 @@ function profile(user: GitHubUser, names: UserNames): string {
   return user.html_url ? link({ label, url: user.html_url }) : escapeMarkdown(label);
 }
 
-function formatTitle(text: string, richText: boolean): string {
-  const title = clip(text, MAX_TITLE_LENGTH);
-  if (!richText) return escapeMarkdown(title);
-  return title.split(/(`[^`]+`)/).map((part) =>
+// GitHub's "#4 Title" style. Telegram can't nest code inside bold, so code spans sit between the bold parts.
+function formatTitle(pr: PullRequest, richText: boolean): string {
+  const prefix = link({ label: `#${pr.number}`, url: pr.html_url }) + (pr.draft ? " · _Draft_ ·" : "");
+  const title = clip(pr.title, MAX_TITLE_LENGTH);
+  if (!richText) return `${prefix} *${escapeMarkdown(title)}*`;
+  return `${prefix} ` + title.split(/(`[^`]+`)/).filter(Boolean).map((part) =>
     /^`[^`]+`$/.test(part)
       ? "`" + part.slice(1, -1).replace(/([\\`])/g, "\\$1") + "`"
-      : escapeMarkdown(part)
+      : `*${escapeMarkdown(part)}*`
   ).join("");
+}
+
+function commentPreview(body: string, richText: boolean): string[] {
+  return [excerpt(body, richText, MAX_INLINE_EXCERPT_LENGTH, 2)];
+}
+
+function person(label: string, value: string): string {
+  return `*${escapeMarkdown(label)}:* ${value}`;
 }
 
 function excerpt(
@@ -90,20 +100,21 @@ function render(
   status: string,
   richText: boolean,
   options: {
+    people: string[];
     body?: string | null;
     location?: string;
     previews?: string[];
-    context?: string[];
+    context?: string;
     target?: Link;
-  } = {},
+  },
 ): string {
-  const number = link({ label: `#${pr.number}`, url: pr.html_url });
-  const header = `*${escapeMarkdown(status)}* · ${number}\n${formatTitle(pr.title, richText)}`;
-  const details = [options.location, excerpt(options.body, richText), ...(options.previews ?? [])]
-    .filter(Boolean).join("\n");
-  const footer = [...(options.context ?? []), options.target && link(options.target)]
-    .filter(Boolean).join(" · ");
-  return [header, details, footer].filter(Boolean).join(details ? "\n\n" : "\n");
+  const lines = [escapeMarkdown(status), formatTitle(pr, richText), ...options.people];
+  const details = [
+    options.location, excerpt(options.body, richText), ...(options.previews ?? []), options.context,
+  ].filter(Boolean).join("\n");
+  if (details) lines.push("", details);
+  if (options.target) lines.push("", link(options.target));
+  return lines.join("\n");
 }
 
 export function formatPullRequestMessage(
@@ -113,27 +124,29 @@ export function formatPullRequestMessage(
 ): string {
   const { action, pull_request: pr, sender } = payload;
   const actor = profile(sender, names);
-  const context = [actor];
+  const people = [person("By", actor)];
 
   switch (action) {
     case "opened":
-      return render(pr, "🚀 Opened", richText, { body: pr.body, context });
+      return render(pr, "🚀 Opened", richText, { body: pr.body, people });
     case "ready_for_review":
-      return render(pr, "👀 Ready for review", richText, { context });
+      return render(pr, "👀 Ready for Review", richText, { people });
     case "closed":
-      return render(pr, pr.merged ? "🔀 Merged" : "Closed without merge", richText, { context });
+      return pr.merged
+        ? render(pr, "🔀 Merged", richText, { people: [person("Merged by", actor)] })
+        : render(pr, "Closed Without Merge", richText, { people: [person("Closed by", actor)] });
     case "review_requested": {
       const reviewer = "requested_reviewer" in payload ? payload.requested_reviewer : undefined;
       const team = "requested_team" in payload ? payload.requested_team : undefined;
       const recipient = reviewer ? profile(reviewer, names) : escapeMarkdown(team?.name?.trim() || team?.slug || "");
-      return render(pr, "👀 Review requested", richText, {
-        context: recipient ? [`${actor} → ${recipient}`] : context,
-      });
+      const requestPeople = [person("Requested by", actor)];
+      if (recipient) requestPeople.push(person("Reviewer", recipient));
+      return render(pr, "👀 Review Requested", richText, { people: requestPeople });
     }
     case "synchronize":
       return render(pr, "🔄 Updated", richText, {
-        context,
-        target: { label: "View diff", url: pr.diff_url },
+        people,
+        target: { label: "Diff", url: pr.diff_url },
       });
     default:
       throw new Error(`Unsupported action: ${action}`);
@@ -147,7 +160,7 @@ export function formatPullRequestReviewMessage(
   names: UserNames = {},
 ): string {
   const { action, pull_request: pr, sender, review } = payload;
-  const target = { label: "Open review", url: review.html_url };
+  const target = { label: "Review", url: review.html_url };
   switch (action) {
     case "submitted": {
       const reviewer = review.user ?? sender;
@@ -157,41 +170,45 @@ export function formatPullRequestReviewMessage(
       if (single) {
         return render(
           pr,
-          single.in_reply_to_id ? "💬 Reply" : "💬 New comment",
+          single.in_reply_to_id ? "💬 Reply" : "💬 New Comment",
           richText,
           {
-            body: single.body,
-            location: formatLocation(single),
-            context: [authorLink],
-            target: { label: "Open comment", url: single.html_url },
+            people: [person("By", authorLink)],
+            previews: commentPreview(single.body, richText),
+            target: { label: "Comment", url: single.html_url },
           },
         );
       }
 
       const state = review.state.toLowerCase();
-      const status = REVIEW_STATUSES[state] ?? "Review submitted";
-      const context = [authorLink];
+      const status = REVIEW_STATUSES[state] ?? "Review Submitted";
+      let context: string | undefined;
       if (comments?.length) {
         const count = comments.length;
-        context.push(`${count} inline ${count === 1 ? "comment" : "comments"}`);
+        context = `${count} inline ${count === 1 ? "comment" : "comments"}`;
       } else if (comments === null) {
-        context.push("Inline comments unavailable");
+        context = "Inline comments unavailable";
       }
       return render(pr, status, richText, {
         body: review.body,
         previews: comments ? inlinePreviews(comments, richText) : [],
+        people: [person("Reviewer", authorLink)],
         context,
         target,
       });
     }
     case "dismissed":
-      return render(pr, "Review dismissed", richText, { context: [profile(sender, names)], target });
+      return render(pr, "Review Dismissed", richText, {
+        people: [person("Dismissed by", profile(sender, names))],
+        target,
+      });
     case "edited": {
       const state = review.state.toLowerCase().replace(/_/g, " ");
       const label = state.charAt(0).toUpperCase() + state.slice(1);
-      return render(pr, "✏️ Review edited", richText, {
+      return render(pr, "✏️ Review Edited", richText, {
         body: review.body,
-        context: [profile(sender, names), escapeMarkdown(label)],
+        people: [person("Edited by", profile(sender, names))],
+        context: escapeMarkdown(label),
         target,
       });
     }
@@ -206,17 +223,25 @@ export function formatPullRequestReviewCommentMessage(
   names: UserNames = {},
 ): string {
   const { action, pull_request: pr, sender, comment } = payload;
-  const target = { label: "Open comment", url: comment.html_url };
-  const context = [profile(sender, names)];
-  const options = { body: comment.body, location: formatLocation(comment), context, target };
+  const target = { label: "Comment", url: comment.html_url };
+  const actor = profile(sender, names);
 
   switch (action) {
     case "created":
-      return render(pr, comment.in_reply_to_id ? "💬 Reply" : "💬 New comment", richText, options);
+      return render(pr, comment.in_reply_to_id ? "💬 Reply" : "💬 New Comment", richText, {
+        people: [person("By", actor)],
+        previews: commentPreview(comment.body, richText),
+        target,
+      });
     case "edited":
-      return render(pr, "✏️ Comment edited", richText, options);
+      return render(pr, "✏️ Comment Edited", richText, {
+        body: comment.body,
+        location: formatLocation(comment),
+        people: [person("Edited by", actor)],
+        target,
+      });
     case "deleted":
-      return render(pr, "Comment deleted", richText, { context });
+      return render(pr, "Comment Deleted", richText, { people: [person("Deleted by", actor)] });
     default:
       throw new Error(`Unsupported action: ${action}`);
   }
